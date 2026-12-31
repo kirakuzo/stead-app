@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Stead</string>
+    <string name="channel_island_name">Atomic Island Live Updates</string>
+    <string name="channel_island_desc">Ongoing Focus, Run, Sleep, and Detox progress sessions with live controls</string>
+</resources>

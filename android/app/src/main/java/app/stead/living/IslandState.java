@@ -1,0 +1,332 @@
+package app.stead.living;
+
+import android.graphics.Color;
+import android.os.SystemClock;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Snapshot of active Atomic Island sessions pushed from web JS (`syncIsland(payloadJson)`).
+ * Matches @web-core's exact JSON contract (#7) with monotonic elapsed projection so native
+ * Android 16 Live Updates and the floating OriginOS 6 overlay keep ticking smoothly offline
+ * and in the background.
+ */
+public final class IslandState {
+
+    public static final int COLOR_MIND = 0xFF1F6F63;   // Deep Eucalyptus — Study & Deep Work
+    public static final int COLOR_MOVE = 0xFFC85A32;   // Vital Terracotta — Running & Fitness
+    public static final int COLOR_KNOW = 0xFF2E456B;   // Slate Ink — Knowledge
+    public static final int COLOR_SLEEP = 0xFF4E5673;  // Dusk Slate — Sleep & Recovery
+    public static final int COLOR_WARM = 0xFFB87A19;   // Honey Amber — Warm Cutoff
+    public static final int COLOR_DETOX = 0xFF3F6A3B;  // Botanical Olive — Anti-Brainrot & Detox
+
+    public static final class ActivityItem {
+        public final String type;             // "run" | "study" | "sleep" | "detox"
+        public final String label;
+        public final String subtitle;
+        public final int elapsedSec;
+        public final int targetSec;           // 0 if open-ended
+        public final boolean paused;
+        public final int colorArgb;
+        public final String metricPrimary;    // compact chip timer/metric from JS
+        public final String metricSecondary;
+        public final int steps;
+        public final double distanceKm;
+        public final int laps;
+        public final String pace;
+        public final int urgesSurfed;
+        public final long receivedElapsedRealtimeMs;
+
+        public ActivityItem(
+                String type,
+                String label,
+                String subtitle,
+                int elapsedSec,
+                int targetSec,
+                boolean paused,
+                int colorArgb,
+                String metricPrimary,
+                String metricSecondary,
+                int steps,
+                double distanceKm,
+                int laps,
+                String pace,
+                int urgesSurfed,
+                long receivedElapsedRealtimeMs
+        ) {
+            this.type = type;
+            this.label = label;
+            this.subtitle = subtitle;
+            this.elapsedSec = Math.max(0, elapsedSec);
+            this.targetSec = Math.max(0, targetSec);
+            this.paused = paused;
+            this.colorArgb = colorArgb;
+            this.metricPrimary = metricPrimary == null ? "" : metricPrimary;
+            this.metricSecondary = metricSecondary == null ? "" : metricSecondary;
+            this.steps = Math.max(0, steps);
+            this.distanceKm = Math.max(0.0, distanceKm);
+            this.laps = Math.max(0, laps);
+            this.pace = pace == null ? "" : pace;
+            this.urgesSurfed = Math.max(0, urgesSurfed);
+            this.receivedElapsedRealtimeMs = receivedElapsedRealtimeMs;
+        }
+
+        public int liveElapsedSec(long nowMs) {
+            if (paused) return elapsedSec;
+            long deltaSec = Math.max(0L, (nowMs - receivedElapsedRealtimeMs) / 1000L);
+            return elapsedSec + (int) deltaSec;
+        }
+
+        public int progressPermille(long nowMs) {
+            int cur = liveElapsedSec(nowMs);
+            if (targetSec <= 0) {
+                return Math.min(980, (int) ((cur % 1800) * 1000L / 1800L));
+            }
+            return Math.max(0, Math.min(1000, (int) (cur * 1000L / targetSec)));
+        }
+
+        public String formattedTimer(long nowMs) {
+            int cur = liveElapsedSec(nowMs);
+            int displaySec = targetSec > 0 ? Math.max(0, targetSec - cur) : cur;
+            return formatSeconds(displaySec);
+        }
+
+        public String shortChipText(long nowMs) {
+            if ("run".equals(type) && distanceKm >= 0.05) {
+                return String.format(Locale.US, "%.1fkm", distanceKm);
+            }
+            int cur = liveElapsedSec(nowMs);
+            int displaySec = targetSec > 0 ? Math.max(0, targetSec - cur) : cur;
+            if (displaySec >= 3600) {
+                return String.format(Locale.US, "%dh%02d", displaySec / 3600, (displaySec % 3600) / 60);
+            }
+            return String.format(Locale.US, "%d:%02d", displaySec / 60, displaySec % 60);
+        }
+
+        public String richSubtitle(long nowMs) {
+            if ("run".equals(type)) {
+                StringBuilder sb = new StringBuilder();
+                if (distanceKm > 0.0) {
+                    sb.append(String.format(Locale.US, "%.2f km", distanceKm));
+                }
+                if (!pace.isEmpty()) {
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append(pace);
+                }
+                if (steps > 0) {
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append(steps).append(" steps");
+                }
+                if (laps > 0) {
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append("Lap ").append(laps);
+                }
+                if (sb.length() > 0) return sb.toString();
+            }
+            if ("detox".equals(type) && urgesSurfed > 0) {
+                return subtitle.isEmpty()
+                        ? urgesSurfed + " urges surfed"
+                        : subtitle + " · " + urgesSurfed + " surfed";
+            }
+            if (!subtitle.isEmpty()) return subtitle;
+            if (!metricSecondary.isEmpty()) return metricSecondary;
+            return paused ? "Paused" : "Active";
+        }
+
+        public ActivityItem withPaused(boolean newPaused, long nowMs) {
+            return new ActivityItem(
+                    type, label, subtitle,
+                    liveElapsedSec(nowMs), targetSec, newPaused,
+                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps, pace, urgesSurfed, nowMs
+            );
+        }
+
+        public ActivityItem withAddedSeconds(int addSec, long nowMs) {
+            int nextTarget = targetSec > 0 ? targetSec + addSec : 0;
+            return new ActivityItem(
+                    type, label, subtitle,
+                    liveElapsedSec(nowMs), nextTarget, paused,
+                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps, pace, urgesSurfed, nowMs
+            );
+        }
+
+        public ActivityItem withLap(long nowMs) {
+            return new ActivityItem(
+                    type, label, subtitle,
+                    liveElapsedSec(nowMs), targetSec, paused,
+                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps + 1, pace, urgesSurfed, nowMs
+            );
+        }
+
+        public ActivityItem withSteps(int newSteps, double newKm, long nowMs) {
+            return new ActivityItem(
+                    type, label, subtitle,
+                    liveElapsedSec(nowMs), targetSec, paused,
+                    colorArgb, metricPrimary, metricSecondary, newSteps, newKm, laps, pace, urgesSurfed, nowMs
+            );
+        }
+    }
+
+    public final String primary;
+    public final String theme;
+    public final boolean overlayEnabled;
+    public final String ambient;
+    public final List<ActivityItem> activities;
+
+    public IslandState(
+            String primary,
+            String theme,
+            boolean overlayEnabled,
+            String ambient,
+            List<ActivityItem> activities
+    ) {
+        this.primary = primary == null ? "" : primary;
+        this.theme = "evening".equals(theme) ? "evening" : "day";
+        this.overlayEnabled = overlayEnabled;
+        this.ambient = ambient == null ? "none" : ambient;
+        this.activities = Collections.unmodifiableList(new ArrayList<>(activities));
+    }
+
+    public static IslandState empty() {
+        return new IslandState("", "day", false, "none", Collections.emptyList());
+    }
+
+    public boolean isEmpty() {
+        return activities.isEmpty();
+    }
+
+    public ActivityItem getPrimary() {
+        if (activities.isEmpty()) return null;
+        for (ActivityItem item : activities) {
+            if (item.type.equals(primary)) return item;
+        }
+        return activities.get(0);
+    }
+
+    public ActivityItem getSecondary() {
+        if (activities.size() < 2) return null;
+        ActivityItem p = getPrimary();
+        for (ActivityItem item : activities) {
+            if (item != p) return item;
+        }
+        return null;
+    }
+
+    public boolean hasActiveRun() {
+        for (ActivityItem item : activities) {
+            if ("run".equals(item.type) && !item.paused) return true;
+        }
+        return false;
+    }
+
+    public boolean hasAnyRun() {
+        return getRunActivity() != null;
+    }
+
+    public ActivityItem getRunActivity() {
+        for (ActivityItem item : activities) {
+            if ("run".equals(item.type)) return item;
+        }
+        return null;
+    }
+
+    public static IslandState fromJson(String json) {
+        if (json == null || json.trim().isEmpty()) return empty();
+        long now = SystemClock.elapsedRealtime();
+        try {
+            JSONObject obj = new JSONObject(json);
+            String primary = obj.optString("primary", "");
+            if ("null".equals(primary)) primary = "";
+            String theme = obj.optString("theme", "day");
+            boolean overlayEnabled = obj.optBoolean("overlayEnabled", false);
+            String ambient = obj.optString("ambient", "none");
+
+            List<ActivityItem> list = new ArrayList<>();
+            JSONArray arr = obj.optJSONArray("activities");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject a = arr.optJSONObject(i);
+                    if (a == null) continue;
+                    String type = normalizeType(a.optString("type", "study"));
+                    String label = a.optString("label", defaultTitle(type));
+                    String subtitle = a.optString("subtitle", "");
+                    int elapsed = a.optInt("elapsedSec", 0);
+                    int target = a.optInt("targetSec", 0);
+                    String status = a.optString("status", "running");
+                    boolean paused = "paused".equalsIgnoreCase(status) || a.optBoolean("paused", false);
+                    int color = parseColor(a.optString("colorHex", ""), type);
+                    String metricPrimary = a.optString("metricPrimary", "");
+                    String metricSecondary = a.optString("metricSecondary", "");
+                    int steps = a.optInt("steps", 0);
+                    double km = a.optDouble("distanceKm", 0.0);
+                    if (Double.isNaN(km) || Double.isInfinite(km)) km = 0.0;
+                    int laps = a.optInt("laps", 0);
+                    String pace = a.optString("pace", "");
+                    int urgesSurfed = a.optInt("urgesSurfed", 0);
+                    list.add(new ActivityItem(
+                            type, label, subtitle, elapsed, target, paused, color,
+                            metricPrimary, metricSecondary, steps, km, laps, pace, urgesSurfed, now
+                    ));
+                }
+            }
+            return new IslandState(primary, theme, overlayEnabled, ambient, list);
+        } catch (Exception e) {
+            return empty();
+        }
+    }
+
+    public static String normalizeType(String raw) {
+        if (raw == null) return "study";
+        String t = raw.trim().toLowerCase(Locale.US);
+        if ("run".equals(t) || "move".equals(t) || "workout".equals(t)) return "run";
+        if ("sleep".equals(t) || "rest".equals(t) || "breathe".equals(t)) return "sleep";
+        if ("detox".equals(t) || "urge".equals(t) || "shield".equals(t)) return "detox";
+        return "study";
+    }
+
+    public static String defaultTitle(String type) {
+        switch (type) {
+            case "run": return "Run";
+            case "sleep": return "Wind-Down";
+            case "detox": return "Phone-Free";
+            default: return "Deep Study";
+        }
+    }
+
+    public static int pillarColor(String type) {
+        switch (normalizeType(type)) {
+            case "run": return COLOR_MOVE;
+            case "sleep": return COLOR_SLEEP;
+            case "detox": return COLOR_DETOX;
+            default: return COLOR_MIND;
+        }
+    }
+
+    public static int parseColor(String hex, String type) {
+        if (hex != null && hex.startsWith("#") && (hex.length() == 7 || hex.length() == 9)) {
+            try {
+                return Color.parseColor(hex);
+            } catch (IllegalArgumentException ignored) {
+                // fallback
+            }
+        }
+        return pillarColor(type);
+    }
+
+    public static String formatSeconds(int sec) {
+        int s = Math.max(0, sec);
+        int h = s / 3600;
+        int m = (s % 3600) / 60;
+        int rem = s % 60;
+        if (h > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d", h, m, rem);
+        }
+        return String.format(Locale.US, "%02d:%02d", m, rem);
+    }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="stead_bg">#F6F4EF</color>
+    <color name="stead_surface">#FFFFFF</color>
+    <color name="stead_ink">#1C2422</color>
+    <color name="stead_mind">#1F6F63</color>
+    <color name="stead_move">#C85A32</color>
+    <color name="stead_know">#2E456B</color>
+    <color name="stead_sleep">#4E5673</color>
+    <color name="stead_warm">#B87A19</color>
+    <color name="stead_detox">#3F6A3B</color>
+    <color name="ic_launcher_bg">#1F6D60</color>
+</resources>

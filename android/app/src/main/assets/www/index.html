@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en" data-theme="day">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F6F4EF" id="meta-theme-color">
+  <meta name="description" content="Stead — Better than yesterday. Work to live. Build real skills, stay fit, sleep well, and escape digital noise.">
+  <title>Stead — Better than yesterday. Work to live.</title>
+
+  <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg">
+  <link rel="apple-touch-icon" href="./assets/app-icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+
+  <!-- Prevent theme flash before ES module executes -->
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem('stead_state_v1');
+        var theme = 'auto';
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && parsed.profile && parsed.profile.theme) theme = parsed.profile.theme;
+          if (parsed && parsed.profile && parsed.profile.islandPreviewMode) {
+            document.documentElement.dataset.previewPending = 'true';
+          }
+        }
+        var hour = new Date().getHours();
+        var effective = theme === 'day' ? 'day' : theme === 'evening' ? 'evening' : (hour >= 19 || hour < 6 ? 'evening' : 'day');
+        document.documentElement.dataset.theme = effective;
+        var meta = document.getElementById('meta-theme-color');
+        if (meta) meta.setAttribute('content', effective === 'evening' ? '#141918' : '#F6F4EF');
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/base.css">
+  <link rel="stylesheet" href="./styles/island.css">
+  <link rel="stylesheet" href="./styles/views.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to content</a>
+
+  <!-- OriginOS 6 Atomic Island Backdrop & Persistent Floating Capsule Stage -->
+  <div class="island-scrim" id="island-scrim" aria-hidden="true"></div>
+  <div class="island-stage" id="island-stage" data-expanded="false" aria-label="Atomic Island live controls"></div>
+
+  <div class="app-shell">
+    <!-- Desktop Left Rail (>= 960px) -->
+    <aside class="sidebar" aria-label="Stead navigation rail">
+      <div>
+        <div class="sidebar-brand">
+          <a href="#today" class="brand-lockup" data-nav="today">
+            <img class="brand-mark" src="./assets/app-icon.svg" alt="" width="36" height="36">
+            <span class="brand-text">
+              <span class="brand-name">Stead</span>
+              <span class="brand-tagline">Work to live.</span>
+            </span>
+          </a>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Primary">
+          <ul id="sidebar-nav-list">
+            <li>
+              <button type="button" class="nav-item" data-nav="today" aria-current="page">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                <span>Today</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item" data-nav="focus">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3"/></svg>
+                <span>Focus</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item" data-nav="body">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 7-4-14-3 7H2"/></svg>
+                <span>Body</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item" data-nav="detox">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span>Detox</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item" data-nav="knowledge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                <span>Shelf</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item" data-nav="rhythm">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span>Rhythm</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-phase" id="sidebar-phase">
+          <span class="sidebar-phase-label"><span class="dot" data-pillar="mind" id="sidebar-phase-dot"></span> <span id="sidebar-phase-name">Day Clarity</span></span>
+          <span class="sidebar-phase-sub mono" id="sidebar-phase-cutoff">Cutoff 18:00</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Theme mode">
+          <button type="button" data-theme-set="auto" aria-pressed="true">Auto</button>
+          <button type="button" data-theme-set="day" aria-pressed="false">Day</button>
+          <button type="button" data-theme-set="evening" aria-pressed="false">Eve</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main id="main-content" class="app-main">
+      <header class="mobile-topbar">
+        <a href="#today" class="brand-lockup" data-nav="today">
+          <img class="brand-mark" src="./assets/app-icon.svg" alt="" width="34" height="34">
+          <span class="brand-text">
+            <span class="brand-name">Stead</span>
+            <span class="brand-tagline">Better than yesterday</span>
+          </span>
+        </a>
+        <button type="button" class="btn btn-ghost btn-icon" data-theme-cycle aria-label="Switch theme mode" title="Switch theme">
+          <svg id="theme-cycle-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </header>
+
+      <div id="view-root" class="view-root"></div>
+    </main>
+
+    <!-- Mobile Bottom Navigation (< 960px) -->
+    <nav class="mobile-nav" aria-label="Primary mobile">
+      <button type="button" class="nav-item" data-nav="today" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <span>Today</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="focus">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3"/></svg>
+        <span>Focus</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="body">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 7-4-14-3 7H2"/></svg>
+        <span>Body</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="detox">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Detox</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="knowledge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>Shelf</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="rhythm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span>Rhythm</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Screen-reader & fallback toast live region -->
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Native Modal Dialog container (managed by app.js openModal) -->
+  <dialog class="modal" id="stead-modal" closedby="any" aria-labelledby="stead-modal-title">
+    <div class="modal-header">
+      <h1 id="stead-modal-title">Dialog</h1>
+      <button type="button" class="btn btn-ghost btn-icon" data-modal-close aria-label="Close">×</button>
+    </div>
+    <div class="modal-body" id="stead-modal-body"></div>
+  </dialog>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer horizon arc -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M30,57 A24,24 0 0,1 78,57"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.2" />
+    <!-- Rising sun semicircle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,61 A14,14 0 0,1 68,61 Z" />
+    <!-- Two calm horizon bars -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M30,63 L78,63"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.8" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M38,70 L70,70"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+</vector>

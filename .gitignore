@@ -1,0 +1,12 @@
+# Build intermediates and local signing material
+android/build/
+android/keystore/
+*.keystore
+*.jks
+*.idsig
+
+# Local QA artifacts
+qa/
+node_modules/
+.DS_Store
+*.log

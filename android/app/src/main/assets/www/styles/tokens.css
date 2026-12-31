@@ -1,0 +1,317 @@
+/* ==========================================================================
+   Stead Design System — Tokens & Layer Contract
+   "Better than yesterday. Work to live."
+   Vanilla CSS · No external frameworks · WCAG AA verified
+   ========================================================================== */
+
+@layer reset, tokens, base, layout, island, components, views, utilities;
+
+@layer tokens {
+  :root {
+    color-scheme: light;
+
+    /* ── Neutrals: Day Clarity (warm alabaster & ceramic) ─────────────── */
+    --bg: #F6F4EF;
+    --bg-elevated: #FAF9F5;
+    --surface: #FFFFFF;
+    --surface-muted: #ECE9E0;
+    --surface-subtle: #F1EFE8;
+    --ink: #1C2422;
+    --ink-muted: #586360;
+    --ink-soft: #66706D;
+    --hairline: #DDD8CE;
+    --hairline-strong: #C9C2B4;
+    --focus-ring: #1F6F63;
+    --scrim: rgb(20 25 24 / 0.34);
+
+    /* ── Obsidian hardware surface (Atomic Island only) ───────────────── */
+    --island-bg: #0E1211;
+    --island-bg-alt: #141A18;
+    --island-ink: #F2EFE9;
+    --island-ink-muted: #A8B4B0;
+    --island-hairline: rgb(255 255 255 / 0.11);
+    --island-specular: rgb(255 255 255 / 0.14);
+    --island-surface: rgb(255 255 255 / 0.07);
+    --island-surface-hover: rgb(255 255 255 / 0.12);
+    --island-shadow:
+      0 12px 32px -10px rgb(14 18 17 / 0.38),
+      0 4px 12px -4px rgb(14 18 17 / 0.22);
+    --island-shadow-expanded:
+      0 26px 64px -18px rgb(14 18 17 / 0.56),
+      0 10px 24px -8px rgb(14 18 17 / 0.34);
+
+    /* ── Color Psychology Pillars (Day) ───────────────────────────────── */
+    /* Study & Deep Work — Deep Eucalyptus */
+    --color-mind: #1F6F63;
+    --color-mind-strong: #195C52;
+    --color-mind-soft: #E4F0EE;
+    --color-mind-ink: #17544B;       /* 7.48:1 on soft, 7.94:1 on bg */
+    --color-mind-contrast: #FFFFFF;  /* 5.98:1 on base */
+
+    /* Running & Fitness — Vital Terracotta */
+    --color-move: #C85A32;
+    --color-move-strong: #B24C26;    /* 5.31:1 with #FFFFFF */
+    --color-move-soft: #F8EAE4;
+    --color-move-ink: #9A4020;       /* 5.72:1 on soft, 6.11:1 on bg */
+    --color-move-contrast: #FFFFFF;  /* Use with --color-move-strong for fills */
+
+    /* Reading & Real Knowledge — Slate Ink */
+    --color-know: #2E456B;
+    --color-know-strong: #233654;
+    --color-know-soft: #E6ECF3;
+    --color-know-ink: #233654;       /* 10.22:1 on soft, 11.06:1 on bg */
+    --color-know-contrast: #FFFFFF;  /* 9.63:1 on base */
+
+    /* Sleep & Recovery — Dusk Slate */
+    --color-sleep: #4E5673;
+    --color-sleep-strong: #3B425B;
+    --color-sleep-soft: #EAECF1;
+    --color-sleep-ink: #3B425B;      /* 8.40:1 on soft, 9.03:1 on bg */
+    --color-sleep-contrast: #FFFFFF; /* 7.23:1 on base */
+
+    /* Work-to-Live Cutoff & Warmth — Honey Amber */
+    --color-warm: #B87A19;
+    --color-warm-strong: #8C5C10;    /* 5.75:1 with #FFFFFF */
+    --color-warm-soft: #F6EEDF;
+    --color-warm-ink: #85560E;       /* 5.46:1 on soft, 5.73:1 on bg */
+    --color-warm-contrast: #FFFFFF;  /* 5.75:1 on --color-warm-strong (#8C5C10) */
+
+    /* Anti-Brainrot & Phone-Free — Botanical Olive */
+    --color-detox: #3F6A3B;
+    --color-detox-strong: #2F522C;
+    --color-detox-soft: #E7F0E6;
+    --color-detox-ink: #2F522C;      /* 7.62:1 on soft, 8.08:1 on bg */
+    --color-detox-contrast: #FFFFFF; /* 6.29:1 on base */
+
+    /* Positive / negative / neutral feedback (uses detox & move — zero neon) */
+    --color-positive: var(--color-detox);
+    --color-positive-soft: var(--color-detox-soft);
+    --color-positive-ink: var(--color-detox-ink);
+    --color-caution: var(--color-move-strong);
+    --color-caution-soft: var(--color-move-soft);
+    --color-caution-ink: var(--color-move-ink);
+
+    /* Accent defaults for native controls (accent-color / scrollbar-color) */
+    --accent: var(--color-mind);
+    --scrollbar-track: transparent;
+    --scrollbar-thumb: #BDB6A8;
+
+    /* ── Brightened obsidian-safe pillar accents (always legible on #0E1211) */
+    --island-mind: #6EC3B5;
+    --island-move: #ED8E6A;
+    --island-know: #8DAEDB;
+    --island-sleep: #A6B0CF;
+    --island-warm: #E3AE57;
+    --island-detox: #8EC088;
+
+    /* ── Typography ───────────────────────────────────────────────────── */
+    --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --text-xs: 0.75rem;                                /* 12px */
+    --text-sm: 0.875rem;                               /* 14px */
+    --text-base: 1rem;                                 /* 16px */
+    --text-lg: clamp(1.0625rem, 1.02rem + 0.2vw, 1.1875rem);
+    --text-xl: clamp(1.25rem, 1.16rem + 0.45vw, 1.5rem);
+    --text-2xl: clamp(1.5rem, 1.3rem + 0.9vw, 2rem);
+    --text-3xl: clamp(1.9rem, 1.55rem + 1.65vw, 2.75rem);
+    --text-timer: clamp(2.1rem, 1.85rem + 1.1vw, 2.85rem);
+
+    --leading-tight: 1.12;
+    --leading-snug: 1.3;
+    --leading-body: 1.58;
+    --leading-relaxed: 1.72;
+
+    --tracking-tight: -0.02em;
+    --tracking-wide: 0.06em;
+
+    /* ── Spacing Scale (4px rhythm) ───────────────────────────────────── */
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.25rem;
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+    --space-10: 2.5rem;
+    --space-12: 3rem;
+    --space-16: 4rem;
+
+    /* ── Radii ────────────────────────────────────────────────────────── */
+    --radius-xs: 8px;
+    --radius-sm: 12px;
+    --radius-md: 18px;
+    --radius-lg: 24px;
+    --radius-xl: 30px;
+    --radius-pill: 9999px;
+
+    /* ── Elevation (soft natural shadows, zero neon) ──────────────────── */
+    --shadow-xs: 0 1px 2px rgb(28 36 34 / 0.05);
+    --shadow-sm: 0 4px 14px -6px rgb(28 36 34 / 0.09), 0 1px 3px rgb(28 36 34 / 0.04);
+    --shadow-md: 0 14px 32px -14px rgb(28 36 34 / 0.14), 0 3px 10px -4px rgb(28 36 34 / 0.06);
+    --shadow-lg: 0 24px 56px -18px rgb(28 36 34 / 0.22);
+
+    /* ── Layout & Safe Area Insets ────────────────────────────────────── */
+    --sidebar-width: 244px;
+    --content-max: 1180px;
+    --mobile-nav-height: 68px;
+    --android-inset-top: 0px;
+    --android-inset-bottom: 0px;
+    --safe-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
+    --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-inset-bottom, 0px));
+    --island-clearance: calc(var(--safe-top) + 74px);
+    --touch-min: 44px;
+
+    /* ── Motion & Spring Physics ──────────────────────────────────────── */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+    /* OriginOS 6 Atomic Island morph spring curve */
+    --ease-spring: cubic-bezier(0.32, 1.38, 0.56, 1);
+    --ease-spring-soft: cubic-bezier(0.26, 1.18, 0.44, 1);
+    /* Modern physics-based linear() spring for tactile button/bubble bounce */
+    --ease-physics: linear(
+      0, 0.06 3%, 0.26 8%, 0.65 17%, 0.96 26%, 1.09 35%, 1.10 42%,
+      1.05 51%, 1.00 62%, 0.985 73%, 0.996 86%, 1
+    );
+
+    --dur-fast: 150ms;
+    --dur-base: 240ms;
+    --dur-slow: 380ms;
+    --dur-spring: 440ms;
+
+    /* ── Z-Index Hierarchy ────────────────────────────────────────────── */
+    --z-base: 1;
+    --z-sticky: 20;
+    --z-nav: 30;
+    --z-scrim: 80;
+    --z-island: 90;
+    --z-toast: 100;
+  }
+
+  /* ── Evening Rest Theme (warm slate-olive twilight — NO purple, NO #000) */
+  :root[data-theme="evening"] {
+    color-scheme: dark;
+
+    --bg: #141918;
+    --bg-elevated: #19201E;
+    --surface: #1D2422;
+    --surface-muted: #252E2B;
+    --surface-subtle: #202825;
+    --ink: #F2EFE9;
+    --ink-muted: #A6B1AD;
+    --ink-soft: #96A39E;
+    --hairline: #2F3A36;
+    --hairline-strong: #3E4C47;
+    --focus-ring: #6EC3B5;
+    --scrim: rgb(10 14 13 / 0.62);
+
+    --island-bg: #0E1211;
+    --island-bg-alt: #141A18;
+    --island-hairline: rgb(255 255 255 / 0.13);
+    --island-specular: rgb(255 255 255 / 0.16);
+    --island-shadow:
+      0 14px 36px -10px rgb(0 0 0 / 0.58),
+      0 4px 12px -4px rgb(0 0 0 / 0.36);
+    --island-shadow-expanded:
+      0 28px 72px -18px rgb(0 0 0 / 0.72),
+      0 10px 26px -8px rgb(0 0 0 / 0.48);
+
+    /* Calm luminous pillar accents on dark slate-olive (6.2–8.9:1 contrast) */
+    --color-mind: #6EC3B5;
+    --color-mind-strong: #6EC3B5;
+    --color-mind-soft: #1B312D;
+    --color-mind-ink: #6EC3B5;
+    --color-mind-contrast: #0D1F1C;
+
+    --color-move: #ED8E6A;
+    --color-move-strong: #ED8E6A;
+    --color-move-soft: #34221C;
+    --color-move-ink: #ED8E6A;
+    --color-move-contrast: #1F110B;
+
+    --color-know: #8DAEDB;
+    --color-know-strong: #8DAEDB;
+    --color-know-soft: #1D2634;
+    --color-know-ink: #8DAEDB;
+    --color-know-contrast: #0E1520;
+
+    --color-sleep: #A6B0CF;
+    --color-sleep-strong: #A6B0CF;
+    --color-sleep-soft: #232631;
+    --color-sleep-ink: #A6B0CF;
+    --color-sleep-contrast: #12151E;
+
+    --color-warm: #E3AE57;
+    --color-warm-strong: #E3AE57;
+    --color-warm-soft: #302719;
+    --color-warm-ink: #E3AE57;
+    --color-warm-contrast: #1D1508;
+
+    --color-detox: #8EC088;
+    --color-detox-strong: #8EC088;
+    --color-detox-soft: #1F2C1E;
+    --color-detox-ink: #8EC088;
+    --color-detox-contrast: #101B0F;
+
+    --accent: #6EC3B5;
+    --scrollbar-thumb: #3D4A46;
+
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.24);
+    --shadow-sm: 0 6px 18px -8px rgb(0 0 0 / 0.36);
+    --shadow-md: 0 16px 36px -14px rgb(0 0 0 / 0.46);
+    --shadow-lg: 0 28px 64px -18px rgb(0 0 0 / 0.62);
+  }
+
+  /* System preference fallback prior to JS applying data-theme */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="day"]) {
+      color-scheme: dark;
+
+      --bg: #141918;
+      --bg-elevated: #19201E;
+      --surface: #1D2422;
+      --surface-muted: #252E2B;
+      --surface-subtle: #202825;
+      --ink: #F2EFE9;
+      --ink-muted: #A6B1AD;
+      --ink-soft: #96A39E;
+      --hairline: #2F3A36;
+      --hairline-strong: #3E4C47;
+      --focus-ring: #6EC3B5;
+      --scrim: rgb(10 14 13 / 0.62);
+      --color-mind: #6EC3B5;
+      --color-mind-strong: #6EC3B5;
+      --color-mind-soft: #1B312D;
+      --color-mind-ink: #6EC3B5;
+      --color-mind-contrast: #0D1F1C;
+      --color-move: #ED8E6A;
+      --color-move-strong: #ED8E6A;
+      --color-move-soft: #34221C;
+      --color-move-ink: #ED8E6A;
+      --color-move-contrast: #1F110B;
+      --color-know: #8DAEDB;
+      --color-know-strong: #8DAEDB;
+      --color-know-soft: #1D2634;
+      --color-know-ink: #8DAEDB;
+      --color-know-contrast: #0E1520;
+      --color-sleep: #A6B0CF;
+      --color-sleep-strong: #A6B0CF;
+      --color-sleep-soft: #232631;
+      --color-sleep-ink: #A6B0CF;
+      --color-sleep-contrast: #12151E;
+      --color-warm: #E3AE57;
+      --color-warm-strong: #E3AE57;
+      --color-warm-soft: #302719;
+      --color-warm-ink: #E3AE57;
+      --color-warm-contrast: #1D1508;
+      --color-detox: #8EC088;
+      --color-detox-strong: #8EC088;
+      --color-detox-soft: #1F2C1E;
+      --color-detox-ink: #8EC088;
+      --color-detox-contrast: #101B0F;
+      --accent: #6EC3B5;
+      --scrollbar-thumb: #3D4A46;
+    }
+  }
+}
