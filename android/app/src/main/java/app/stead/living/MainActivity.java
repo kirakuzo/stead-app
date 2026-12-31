@@ -3,10 +3,14 @@ package app.stead.living;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -14,16 +18,27 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.webkit.ConsoleMessage;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -34,13 +49,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Main Activity hosting the offline Stead web app inside a hardened HTTPS-origin WebView
- * with edge-to-edge display cutouts, adaptive Day/Evening system bars, Android 13–16
- * predictive back handling, runtime permissions, and live bidirectional bridging to
- * AtomicIslandService.
+ * Hardened Main Activity hosting the offline Stead web app inside an HTTPS-origin WebView.
+ * All API 28/30/31/33+ framework classes are isolated behind version-gated static helper
+ * classes so MainActivity itself loads cleanly across Android 8.0 through Android 16+.
  */
 public final class MainActivity extends Activity {
 
+    private static final String TAG = "SteadMain";
     private static final int REQ_RUNTIME_PERMS = 2001;
     private static final int REQ_OVERLAY_SETTINGS = 2002;
 
@@ -55,115 +70,197 @@ public final class MainActivity extends Activity {
     private String lastPayloadJson = "";
     private String pendingActionType = null;
     private String pendingAction = null;
-    private OnBackInvokedCallback backCallback;
+    // Stored as Object so API 26–32 ART never resolves android.window.OnBackInvokedCallback
+    private Object backCallbackToken = null;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Transition cleanly off splash theme into runtime palette theme
-        setTheme(R.style.Theme_Stead);
+        try {
+            setTheme(R.style.Theme_Stead);
+        } catch (Throwable t) {
+            Log.w(TAG, "setTheme failed", t);
+        }
         activeInstance = new WeakReference<>(this);
 
-        configureEdgeToEdge();
-        assetHandler = new LocalAssetHandler(this);
+        try {
+            assetHandler = new LocalAssetHandler(this);
+            webView = new WebView(this);
+            webView.setBackgroundColor(Color.parseColor("#F6F4EF"));
+            webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            webView.setVerticalScrollBarEnabled(false);
+            webView.setHorizontalScrollBarEnabled(false);
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(getColor(R.color.stead_bg));
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setVerticalScrollBarEnabled(false);
-        webView.setHorizontalScrollBarEnabled(false);
+            WebSettings settings = webView.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setDomStorageEnabled(true);
+            settings.setDatabaseEnabled(false);
+            settings.setAllowFileAccess(false);
+            settings.setAllowContentAccess(false);
+            settings.setAllowFileAccessFromFileURLs(false);
+            settings.setAllowUniversalAccessFromFileURLs(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+            settings.setTextZoom(100);
 
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(false);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setAllowFileAccessFromFileURLs(false);
-        settings.setAllowUniversalAccessFromFileURLs(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setTextZoom(100);
+            webView.addJavascriptInterface(new SteadJsBridge(this), "SteadAndroidBridge");
+            webView.setWebViewClient(new SteadWebViewClient());
+            webView.setWebChromeClient(new SteadWebChromeClient());
 
-        webView.addJavascriptInterface(new SteadJsBridge(this), "SteadAndroidBridge");
-        webView.setWebViewClient(new SteadWebViewClient());
+            webView.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                try {
+                    pushInsetsFrom(windowInsets);
+                } catch (Throwable t) {
+                    Log.w(TAG, "pushInsetsFrom failed", t);
+                }
+                return windowInsets;
+            });
 
-        webView.setOnApplyWindowInsetsListener((view, windowInsets) -> {
-            pushInsetsFrom(windowInsets);
-            return windowInsets;
-        });
+            setContentView(webView);
+            // Configure edge-to-edge AFTER setContentView so OEM decor views are initialized
+            configureEdgeToEdge();
+            registerBackDispatcher();
 
-        setContentView(webView);
-        registerBackDispatcher();
-
-        if (savedInstanceState == null) {
-            webView.loadUrl(LocalAssetHandler.START_URL);
-        } else {
-            webView.restoreState(savedInstanceState);
+            if (savedInstanceState == null) {
+                webView.loadUrl(LocalAssetHandler.START_URL);
+            } else {
+                try {
+                    webView.restoreState(savedInstanceState);
+                } catch (Throwable ignored) {
+                    webView.loadUrl(LocalAssetHandler.START_URL);
+                }
+            }
+            handleIncomingIntent(getIntent());
+        } catch (Throwable t) {
+            Log.e(TAG, "Fatal launch error", t);
+            showInlineErrorFallback(t);
         }
-        handleIncomingIntent(getIntent());
+    }
+
+    private void showInlineErrorFallback(Throwable t) {
+        final String report = SteadApp.formatCrashReport(Thread.currentThread(), t);
+        final float dp = getResources().getDisplayMetrics().density;
+        final int pad = Math.round(20f * dp);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#F6F4EF"));
+        root.setPadding(pad, Math.round(48f * dp), pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText("Could not start Stead");
+        title.setTextColor(Color.parseColor("#1C2422"));
+        title.setTextSize(20f);
+        title.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        root.addView(title);
+
+        TextView hint = new TextView(this);
+        hint.setText("Please copy these details or update Android System WebView from the Play Store.");
+        hint.setTextColor(Color.parseColor("#586360"));
+        hint.setTextSize(14f);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = Math.round(8f * dp);
+        hintLp.bottomMargin = Math.round(12f * dp);
+        root.addView(hint, hintLp);
+
+        Button copyBtn = new Button(this);
+        copyBtn.setText("Copy Error");
+        copyBtn.setBackgroundColor(Color.parseColor("#1F6F63"));
+        copyBtn.setTextColor(Color.WHITE);
+        copyBtn.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Stead Launch Error", report));
+                Toast.makeText(this, "Error details copied", Toast.LENGTH_SHORT).show();
+            }
+        });
+        root.addView(copyBtn);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.WHITE);
+        TextView trace = new TextView(this);
+        trace.setText(report);
+        trace.setTextColor(Color.parseColor("#1C2422"));
+        trace.setTextSize(11f);
+        trace.setTypeface(Typeface.MONOSPACE);
+        trace.setTextIsSelectable(true);
+        int inner = Math.round(12f * dp);
+        trace.setPadding(inner, inner, inner, inner);
+        scroll.addView(trace);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        scrollLp.topMargin = Math.round(12f * dp);
+        root.addView(scroll, scrollLp);
+
+        setContentView(root);
     }
 
     private void configureEdgeToEdge() {
-        Window window = getWindow();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false);
-        } else {
-            @SuppressWarnings("deprecation")
-            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-            window.getDecorView().setSystemUiVisibility(flags);
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Api30WindowHelper.setEdgeToEdge(window);
+            } else {
+                @SuppressWarnings("deprecation")
+                int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                window.getDecorView().setSystemUiVisibility(flags);
+            }
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            applySystemBarTheme("day");
+        } catch (Throwable t) {
+            Log.w(TAG, "configureEdgeToEdge skipped", t);
         }
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.TRANSPARENT);
-        applySystemBarTheme("day");
     }
 
     public void applySystemBarTheme(String theme) {
-        boolean isEvening = "evening".equals(theme);
-        Window window = getWindow();
-        if (webView != null) {
-            webView.setBackgroundColor(Color.parseColor(isEvening ? "#141918" : "#F6F4EF"));
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController ctrl = window.getInsetsController();
-            if (ctrl != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(isEvening ? 0 : mask, mask);
+        try {
+            boolean isEvening = "evening".equals(theme);
+            Window window = getWindow();
+            if (webView != null) {
+                webView.setBackgroundColor(Color.parseColor(isEvening ? "#141918" : "#F6F4EF"));
             }
-        } else {
-            @SuppressWarnings("deprecation")
-            int vis = window.getDecorView().getSystemUiVisibility();
-            if (isEvening) {
-                vis &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                vis &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (window == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Api30WindowHelper.applyLightBars(window, !isEvening);
             } else {
-                vis |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                vis |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                @SuppressWarnings("deprecation")
+                int vis = window.getDecorView().getSystemUiVisibility();
+                if (isEvening) {
+                    vis &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    vis &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                } else {
+                    vis |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    vis |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                window.getDecorView().setSystemUiVisibility(vis);
             }
-            window.getDecorView().setSystemUiVisibility(vis);
+        } catch (Throwable t) {
+            Log.w(TAG, "applySystemBarTheme skipped", t);
         }
     }
 
     private void pushInsetsFrom(WindowInsets wi) {
+        if (wi == null) return;
         float density = getResources().getDisplayMetrics().density;
         if (density <= 0f) density = 1f;
         int topPx = 0;
         int bottomPx = 0;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Insets sys = wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            topPx = sys.top;
-            bottomPx = sys.bottom;
+            int[] pair = Api30WindowHelper.extractInsets(wi);
+            topPx = pair[0];
+            bottomPx = pair[1];
         } else {
             topPx = wi.getSystemWindowInsetTop();
             bottomPx = wi.getSystemWindowInsetBottom();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                DisplayCutout dc = wi.getDisplayCutout();
-                if (dc != null) topPx = Math.max(topPx, dc.getSafeInsetTop());
+                topPx = Math.max(topPx, Api28CutoutHelper.safeInsetTop(wi));
             }
         }
         lastTopCssPx = Math.round(topPx / density);
@@ -175,11 +272,11 @@ public final class MainActivity extends Activity {
 
     private void registerBackDispatcher() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            backCallback = this::handleBackAction;
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                    backCallback
-            );
+            try {
+                backCallbackToken = Api33BackHelper.register(this, this::handleBackAction);
+            } catch (Throwable t) {
+                Log.w(TAG, "registerBackDispatcher skipped", t);
+            }
         }
     }
 
@@ -194,19 +291,23 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
-        webView.evaluateJavascript(
-                "(function(){return !!(window.SteadNative && window.SteadNative.handleBack && window.SteadNative.handleBack());})()",
-                result -> {
-                    if ("true".equals(result)) {
-                        return;
+        try {
+            webView.evaluateJavascript(
+                    "(function(){return !!(window.SteadNative && window.SteadNative.handleBack && window.SteadNative.handleBack());})()",
+                    result -> {
+                        if ("true".equals(result)) {
+                            return;
+                        }
+                        if (webView != null && webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            moveTaskToBack(true);
+                        }
                     }
-                    if (webView.canGoBack()) {
-                        webView.goBack();
-                    } else {
-                        moveTaskToBack(true);
-                    }
-                }
-        );
+            );
+        } catch (Throwable t) {
+            moveTaskToBack(true);
+        }
     }
 
     public void handleSyncIsland(String payloadJson) {
@@ -217,7 +318,7 @@ public final class MainActivity extends Activity {
             stopIntent.setAction(AtomicIslandService.CMD_STOP);
             try {
                 startService(stopIntent);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             return;
         }
@@ -230,7 +331,7 @@ public final class MainActivity extends Activity {
             } else {
                 startService(svc);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -243,7 +344,7 @@ public final class MainActivity extends Activity {
                         Uri.parse("package:" + getPackageName())
                 );
                 startActivityForResult(intent, REQ_OVERLAY_SETTINGS);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 pendingOverlayEnableAfterSettings = false;
             }
             return;
@@ -254,7 +355,7 @@ public final class MainActivity extends Activity {
         svc.putExtra(AtomicIslandService.EXTRA_OVERLAY_ENABLED, enabled);
         try {
             startService(svc);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
         if (enabled && !lastPayloadJson.isEmpty()) {
             handleSyncIsland(lastPayloadJson);
@@ -264,13 +365,11 @@ public final class MainActivity extends Activity {
 
     public void openUsageAccessSettings() {
         try {
-            Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
-            startActivity(intent);
-        } catch (Exception ignored) {
+            startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+        } catch (Throwable ignored) {
             try {
-                Intent fallback = new Intent(Settings.ACTION_SETTINGS);
-                startActivity(fallback);
-            } catch (Exception ignored2) {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Throwable ignored2) {
             }
         }
     }
@@ -288,7 +387,10 @@ public final class MainActivity extends Activity {
             }
         }
         if (!needed.isEmpty()) {
-            requestPermissions(needed.toArray(new String[0]), REQ_RUNTIME_PERMS);
+            try {
+                requestPermissions(needed.toArray(new String[0]), REQ_RUNTIME_PERMS);
+            } catch (Throwable ignored) {
+            }
         } else {
             pushPermissionState();
         }
@@ -296,13 +398,9 @@ public final class MainActivity extends Activity {
 
     public void performHaptic(String type) {
         try {
-            Vibrator vibrator;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                VibratorManager vm = getSystemService(VibratorManager.class);
-                vibrator = vm != null ? vm.getDefaultVibrator() : null;
-            } else {
-                vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-            }
+            Vibrator vibrator = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    ? Api31HapticHelper.defaultVibrator(this)
+                    : (Vibrator) getSystemService(VIBRATOR_SERVICE);
             if (vibrator == null || !vibrator.hasVibrator()) return;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 VibrationEffect effect;
@@ -323,21 +421,27 @@ public final class MainActivity extends Activity {
                 long ms = "medium".equals(type) ? 18L : 10L;
                 vibrator.vibrate(ms);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
     private void pushPermissionState() {
         if (!pageReady) return;
-        String json = SteadJsBridge.buildAndroidInfoJson(this);
-        evalJs("window.SteadNative && window.SteadNative.onPermissionState(" + JSONObject.quote(json) + ");");
+        try {
+            String json = SteadJsBridge.buildAndroidInfoJson(this);
+            evalJs("window.SteadNative && window.SteadNative.onPermissionState(" + JSONObject.quote(json) + ");");
+        } catch (Throwable ignored) {
+        }
     }
 
     private void evalJs(String script) {
         if (webView == null) return;
         runOnUiThread(() -> {
             if (webView != null) {
-                webView.evaluateJavascript(script, null);
+                try {
+                    webView.evaluateJavascript(script, null);
+                } catch (Throwable ignored) {
+                }
             }
         });
     }
@@ -396,20 +500,29 @@ public final class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        if (webView != null) webView.saveState(outState);
+        if (webView != null) {
+            try {
+                webView.saveState(outState);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     @Override
     protected void onDestroy() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backCallback != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backCallbackToken != null) {
             try {
-                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
-            } catch (Exception ignored) {
+                Api33BackHelper.unregister(this, backCallbackToken);
+            } catch (Throwable ignored) {
             }
+            backCallbackToken = null;
         }
         if (webView != null) {
-            webView.removeJavascriptInterface("SteadAndroidBridge");
-            webView.destroy();
+            try {
+                webView.removeJavascriptInterface("SteadAndroidBridge");
+                webView.destroy();
+            } catch (Throwable ignored) {
+            }
             webView = null;
         }
         if (activeInstance.get() == this) {
@@ -433,27 +546,65 @@ public final class MainActivity extends Activity {
                 + steps + "," + distanceKm + ");");
     }
 
+    private final class SteadWebChromeClient extends WebChromeClient {
+        @Override
+        public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+            if (consoleMessage != null) {
+                Log.d(TAG, "[Web] " + consoleMessage.messageLevel() + ": "
+                        + consoleMessage.message() + " (" + consoleMessage.sourceId() + ":" + consoleMessage.lineNumber() + ")");
+            }
+            return true;
+        }
+    }
+
     private final class SteadWebViewClient extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            if (request == null || request.getUrl() == null) return null;
-            return assetHandler.handleRequest(request.getUrl());
+            if (request == null || request.getUrl() == null || assetHandler == null) return null;
+            try {
+                return assetHandler.handleRequest(request.getUrl());
+            } catch (Throwable t) {
+                Log.w(TAG, "Asset intercept failed: " + request.getUrl(), t);
+                return null;
+            }
         }
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             if (request == null || request.getUrl() == null) return true;
             Uri uri = request.getUrl();
-            if (assetHandler.isTrustedOrigin(uri)) {
+            if (assetHandler != null && assetHandler.isTrustedOrigin(uri)) {
                 return false;
             }
             String scheme = uri.getScheme();
             if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "mailto".equalsIgnoreCase(scheme)) {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
                 }
             }
+            return true;
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            super.onReceivedError(view, request, error);
+            if (request != null && request.isForMainFrame()) {
+                Log.e(TAG, "Main frame load error: " + (error != null ? error.getDescription() : "unknown"));
+            }
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            Log.e(TAG, "WebView render process gone; recreating activity");
+            if (webView != null) {
+                try {
+                    webView.destroy();
+                } catch (Throwable ignored) {
+                }
+                webView = null;
+            }
+            recreate();
             return true;
         }
 
@@ -469,6 +620,59 @@ public final class MainActivity extends Activity {
                 pendingActionType = null;
                 pendingAction = null;
                 dispatchActionToWeb(t, a);
+            }
+        }
+    }
+
+    // --- Strictly isolated API-level helper classes ---
+
+    private static final class Api28CutoutHelper {
+        static int safeInsetTop(WindowInsets wi) {
+            DisplayCutout dc = wi.getDisplayCutout();
+            return dc != null ? dc.getSafeInsetTop() : 0;
+        }
+    }
+
+    private static final class Api30WindowHelper {
+        static void setEdgeToEdge(Window window) {
+            window.setDecorFitsSystemWindows(false);
+        }
+
+        static void applyLightBars(Window window, boolean light) {
+            WindowInsetsController ctrl = window.getInsetsController();
+            if (ctrl != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(light ? mask : 0, mask);
+            }
+        }
+
+        static int[] extractInsets(WindowInsets wi) {
+            Insets sys = wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return new int[]{sys.top, sys.bottom};
+        }
+    }
+
+    private static final class Api31HapticHelper {
+        static Vibrator defaultVibrator(Context context) {
+            VibratorManager vm = context.getSystemService(VibratorManager.class);
+            return vm != null ? vm.getDefaultVibrator() : null;
+        }
+    }
+
+    private static final class Api33BackHelper {
+        static Object register(Activity activity, Runnable handler) {
+            OnBackInvokedCallback cb = handler::run;
+            activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    cb
+            );
+            return cb;
+        }
+
+        static void unregister(Activity activity, Object token) {
+            if (token instanceof OnBackInvokedCallback) {
+                activity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) token);
             }
         }
     }

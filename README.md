@@ -12,12 +12,12 @@ Offline-first self-development web app and **Android 16 (API 36)** APK built wit
 ### APK Details
 | Field | Value |
 | --- | --- |
-| Package | `app.stead.living` (`v1.0.0`, `versionCode 1`) |
+| Package | `app.stead.living` (`v1.0.1`, `versionCode 2`) |
 | SDK Levels | `compileSdk 36` · `targetSdk 36` (Android 16) · `minSdk 26` (Android 8.0+) |
-| Size | `5,030,659 bytes` (`4.8 MB`) |
+| Size | `5,034,832 bytes` (`4.8 MB`) |
 | ABIs | Universal (pure Java/DEX + bundled offline web assets) |
 | Signature | RSA 2048 (`v2 + v3` verified) · Non-debuggable · Non-`testOnly` |
-| SHA-256 | `83304314bfab3a227768a74c68e281072398af3eb0f40c2721d8858fde700a38` |
+| SHA-256 | `69f441718990585cabfe53ab4ef9a4a92ae97b74c60f2f7f668bc851fc124b89` |
 
 ## Install on Your Phone
 1. Tap the direct download link above to save `Stead-Android16.apk` (`4.8 MB`) to your phone.

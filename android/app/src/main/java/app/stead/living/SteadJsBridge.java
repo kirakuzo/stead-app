@@ -117,7 +117,7 @@ public final class SteadJsBridge {
             obj.put("activityRecognitionGranted", activityGranted);
             obj.put("stepsSupported", stepsSupported);
             obj.put("overlayEnabled", overlayEnabled);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
         return obj.toString();
     }
@@ -134,7 +134,7 @@ public final class SteadJsBridge {
                 mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.getPackageName());
             }
             return mode == AppOpsManager.MODE_ALLOWED;
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             return false;
         }
     }

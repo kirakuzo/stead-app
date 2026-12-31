@@ -45,6 +45,9 @@ public final class LocalAssetHandler {
         if (rawPath == null || rawPath.isEmpty()) {
             return null;
         }
+        if ("/favicon.ico".equals(rawPath)) {
+            return new WebResourceResponse("image/x-icon", null, 204, "No Content", null, new ByteArrayInputStream(new byte[0]));
+        }
         if (rawPath.equals("/assets/www") || rawPath.equals(ASSET_BASE_PREFIX)) {
             rawPath = ASSET_BASE_PREFIX + "index.html";
         }
