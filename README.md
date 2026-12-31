@@ -6,7 +6,7 @@ Offline-first self-development web app and **Android 16 (API 36)** APK built wit
 
 ## Download Android 16 APK
 
-- **Direct download (private repo, sign into GitHub as `kirakuzo`):** [Download Stead-Android16.apk](https://github.com/kirakuzo/stead-app/raw/main/releases/Stead-Android16.apk)
+- **Direct download (no login required):** [Download Stead-Android16.apk (4.8 MB)](https://raw.githubusercontent.com/kirakuzo/stead-app/main/releases/Stead-Android16.apk)
 - **Browse file on GitHub:** [releases/Stead-Android16.apk](https://github.com/kirakuzo/stead-app/blob/main/releases/Stead-Android16.apk)
 
 ### APK Details
@@ -20,7 +20,7 @@ Offline-first self-development web app and **Android 16 (API 36)** APK built wit
 | SHA-256 | `83304314bfab3a227768a74c68e281072398af3eb0f40c2721d8858fde700a38` |
 
 ## Install on Your Phone
-1. Tap the download link above (while signed into GitHub as `kirakuzo`) to save `Stead-Android16.apk`.
+1. Tap the direct download link above to save `Stead-Android16.apk` (`4.8 MB`) to your phone.
 2. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted. If Google Play Protect prompts because it is a self-signed build, tap **More details → Install anyway**.
 3. Open **Stead → Rhythm → Android 16 Native Controls**:
    - Tap **Request Permissions** for Live Update notifications (`POST_NOTIFICATIONS`) and optional step tracking (`ACTIVITY_RECOGNITION`).
