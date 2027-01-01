@@ -377,6 +377,88 @@ export function render(container, ctx) {
         </div>
       </section>
 
+      <!-- Real Android Screen-Time & Brainrot Apps -->
+      <section class="card stack" data-pillar="detox" aria-labelledby="real-usage-title">
+        ${(() => {
+          const u = store.getUsageStats ? store.getUsageStats() : { granted: false, topApps: [] };
+          const apps = Array.isArray(u.topApps) ? u.topApps : [];
+          const maxMins = Math.max(1, ...apps.map((a) => Number(a.mins) || 0));
+          const deltaScreen = (Number(u.todayScreenMins) || 0) - (Number(u.yesterdayScreenMins) || 0);
+          const deltaBrain = (Number(u.todayBrainrotMins) || 0) - (Number(u.yesterdayBrainrotMins) || 0);
+          const appsHtml = apps.length
+            ? `<div class="usage-app-list">
+                ${apps
+                  .slice(0, 8)
+                  .map((app) => {
+                    const mins = Math.max(0, Math.round(Number(app.mins) || 0));
+                    const pct = Math.min(100, Math.round((mins / maxMins) * 100));
+                    const initial = String(app.label || app.packageName || 'A').trim().charAt(0).toUpperCase();
+                    return `<div class="usage-app-row" data-brainrot="${Boolean(app.isBrainrot)}">
+                      <span class="usage-app-icon" aria-hidden="true">${esc(initial)}</span>
+                      <div class="usage-app-main">
+                        <div class="usage-app-name-row">
+                          <span class="usage-app-name">${esc(app.label || app.packageName)}</span>
+                          ${app.isBrainrot ? '<span class="usage-app-tag">Brainrot</span>' : ''}
+                        </div>
+                        <div class="usage-bar" aria-hidden="true"><div class="usage-bar-fill" style="inline-size:${pct}%"></div></div>
+                      </div>
+                      <div class="usage-app-mins">
+                        <div>${mins}m</div>
+                        ${app.isBrainrot ? '<div class="usage-app-sub">distracting</div>' : '<div class="usage-app-sub">neutral</div>'}
+                      </div>
+                    </div>`;
+                  })
+                  .join('')}
+              </div>`
+            : `<p class="small muted">No app foreground activity recorded yet today.</p>`;
+
+          return `<div class="split-row">
+            <div>
+              <h2 id="real-usage-title" style="font-size:var(--text-xl)">Real Screen-Time &amp; Brainrot Apps</h2>
+              <p class="small muted">${
+                u.granted
+                  ? 'Measured directly on this device via Digital Wellbeing Usage Access.'
+                  : androidInfo.isAndroid
+                    ? 'Grant Usage Access to replace manual estimates with real screen-time minutes, pickups, and distracting-app detection.'
+                    : 'Connect the Android 16 app to read real on-device app minutes, pickups, and distracting short-form video time.'
+              }</p>
+            </div>
+            <div class="cluster">
+              ${
+                androidInfo.isAndroid
+                  ? `<button type="button" class="btn btn-secondary btn-sm" data-refresh-usage>Refresh Usage</button>`
+                  : ''
+              }
+              <button type="button" class="btn ${u.granted ? 'btn-ghost' : 'btn-primary'} btn-sm" data-pillar="detox" data-usage-grant-btn>
+                ${u.granted ? 'Manage Access' : androidInfo.isAndroid ? 'Grant Usage Access' : 'Setup Guide'}
+              </button>
+            </div>
+          </div>
+          ${
+            u.granted
+              ? `<div class="telemetry-grid">
+                  <div class="telemetry-cell">
+                    <span class="telemetry-val">${u.todayScreenMins}m</span>
+                    <span class="telemetry-key">Today vs ${u.yesterdayScreenMins}m yday (${deltaScreen > 0 ? `+${deltaScreen}` : deltaScreen}m)</span>
+                  </div>
+                  <div class="telemetry-cell">
+                    <span class="telemetry-val">${u.todayBrainrotMins}m</span>
+                    <span class="telemetry-key">Brainrot apps (${deltaBrain > 0 ? `+${deltaBrain}` : deltaBrain}m)</span>
+                  </div>
+                  <div class="telemetry-cell">
+                    <span class="telemetry-val">${esc(u.pickupsToday)}</span>
+                    <span class="telemetry-key">Phone pickups today</span>
+                  </div>
+                </div>
+                ${appsHtml}`
+              : `<div class="row-item">
+                  <span class="small muted">${androidInfo.isAndroid ? 'Permission not enabled yet — tap Grant Usage Access above.' : 'Manual tracking stays active on web; real app breakdown unlocks on Android 16.'}</span>
+                  <span class="native-status-pill" data-granted="false">${androidInfo.isAndroid ? 'Permission needed' : 'Android feature'}</span>
+                </div>`
+          }`;
+        })()}
+      </section>
+
       <!-- 90s Urge Surf + Boundaries Checklist -->
       <div class="grid grid-2">
         <section class="urge-surf-box" aria-labelledby="surf-title">
@@ -474,12 +556,26 @@ export function render(container, ctx) {
   }
 
   function bindEvents() {
-    container.querySelector('[data-usage-btn]')?.addEventListener('click', () => {
-      if (bridge.isAndroid()) {
-        bridge.openUsageSettings();
-      } else {
-        openUsageGuideModal();
-      }
+    container.querySelectorAll('[data-usage-btn], [data-usage-grant-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (bridge.isAndroid()) {
+          bridge.openUsageSettings();
+        } else {
+          openUsageGuideModal();
+        }
+      });
+    });
+
+    container.querySelector('[data-refresh-usage]')?.addEventListener('click', () => {
+      const snap = bridge.getUsageStats();
+      if (store.setAndroidUsage) store.setAndroidUsage(snap);
+      bridge.triggerHaptic('light');
+      ctx.toast(
+        snap.granted ? 'Usage stats refreshed' : 'Usage Access not enabled yet',
+        snap.granted ? `${snap.todayScreenMins}m today · ${snap.todayBrainrotMins}m distracting` : 'Tap Grant Usage Access to turn on live tracking.',
+        snap.granted ? 'detox' : 'warm'
+      );
+      paint();
     });
 
     container.querySelector('[data-surf-start]')?.addEventListener('click', toggleSurf);
@@ -610,7 +706,9 @@ export function render(container, ctx) {
   paint();
 
   unsubStore = store.subscribe((_s, reason) => {
-    if (reason === 'reset' || reason === 'import') {
+    const active = document.activeElement;
+    if (active && active.id === 'claim-input') return;
+    if (reason === 'reset' || reason === 'import' || reason === 'usage') {
       paint();
       return;
     }
@@ -621,8 +719,21 @@ export function render(container, ctx) {
     if (surfEl) surfEl.textContent = String(today.brainrotUrgesSurfed);
   });
 
+  const unsubUsage = bridge.onUsageStats ? bridge.onUsageStats(() => {
+    const active = document.activeElement;
+    if (active && active.id === 'claim-input') return;
+    paint();
+  }) : null;
+  const unsubPerm = bridge.onPermissionState ? bridge.onPermissionState(() => {
+    const active = document.activeElement;
+    if (active && active.id === 'claim-input') return;
+    paint();
+  }) : null;
+
   return () => {
     stopSurfTimer(false);
     if (unsubStore) unsubStore();
+    if (unsubUsage) unsubUsage();
+    if (unsubPerm) unsubPerm();
   };
 }

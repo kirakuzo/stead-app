@@ -12,10 +12,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Snapshot of active Atomic Island sessions pushed from web JS (`syncIsland(payloadJson)`).
- * Matches @web-core's exact JSON contract (#7) with monotonic elapsed projection so native
- * Android 16 Live Updates and the floating OriginOS 6 overlay keep ticking smoothly offline
- * and in the background.
+ * Snapshot of active Atomic Island sessions plus v2.0.0 IslandConfig & DisplayCutout metrics.
+ * Supports full JSON round-tripping for SQLite persistence across task removal and reboots.
  */
 public final class IslandState {
 
@@ -26,6 +24,119 @@ public final class IslandState {
     public static final int COLOR_WARM = 0xFFB87A19;   // Honey Amber — Warm Cutoff
     public static final int COLOR_DETOX = 0xFF3F6A3B;  // Botanical Olive — Anti-Brainrot & Detox
 
+    public static final class IslandConfig {
+        public final float yOffsetDp;
+        public final float cameraGapDp;
+        public final float widthScale;
+        public final boolean idlePillEnabled;
+        public final boolean brainrotNudge;
+        public final boolean liveUpdateEnabled;
+
+        public IslandConfig(
+                float yOffsetDp,
+                float cameraGapDp,
+                float widthScale,
+                boolean idlePillEnabled,
+                boolean brainrotNudge,
+                boolean liveUpdateEnabled
+        ) {
+            this.yOffsetDp = clamp(yOffsetDp, -20f, 30f);
+            this.cameraGapDp = clamp(cameraGapDp, 0f, 72f);
+            this.widthScale = clamp(widthScale, 0.8f, 1.25f);
+            this.idlePillEnabled = idlePillEnabled;
+            this.brainrotNudge = brainrotNudge;
+            this.liveUpdateEnabled = liveUpdateEnabled;
+        }
+
+        public static IslandConfig defaults() {
+            return new IslandConfig(0f, 38f, 1.0f, true, true, true);
+        }
+
+        public static IslandConfig fromJson(String json) {
+            if (json == null || json.trim().isEmpty()) return defaults();
+            try {
+                JSONObject o = new JSONObject(json);
+                return new IslandConfig(
+                        (float) o.optDouble("yOffsetDp", 0.0),
+                        (float) o.optDouble("cameraGapDp", 38.0),
+                        (float) o.optDouble("widthScale", 1.0),
+                        o.optBoolean("idlePillEnabled", true),
+                        o.optBoolean("brainrotNudge", true),
+                        o.optBoolean("liveUpdateEnabled", true)
+                );
+            } catch (Throwable ignored) {
+                return defaults();
+            }
+        }
+
+        public String toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("yOffsetDp", yOffsetDp);
+                o.put("cameraGapDp", cameraGapDp);
+                o.put("widthScale", widthScale);
+                o.put("idlePillEnabled", idlePillEnabled);
+                o.put("brainrotNudge", brainrotNudge);
+                o.put("liveUpdateEnabled", liveUpdateEnabled);
+            } catch (Throwable ignored) {
+            }
+            return o.toString();
+        }
+    }
+
+    public static final class CutoutMetrics {
+        public final boolean hasCutout;
+        public final int centerX;
+        public final int topPx;
+        public final int bottomPx;
+        public final int widthPx;
+        public final int heightPx;
+
+        public CutoutMetrics(boolean hasCutout, int centerX, int topPx, int bottomPx, int widthPx, int heightPx) {
+            this.hasCutout = hasCutout;
+            this.centerX = centerX;
+            this.topPx = topPx;
+            this.bottomPx = bottomPx;
+            this.widthPx = widthPx;
+            this.heightPx = heightPx;
+        }
+
+        public static CutoutMetrics none() {
+            return new CutoutMetrics(false, 0, 0, 0, 0, 0);
+        }
+
+        public static CutoutMetrics fromJson(String json) {
+            if (json == null || json.trim().isEmpty()) return none();
+            try {
+                JSONObject o = new JSONObject(json);
+                return new CutoutMetrics(
+                        o.optBoolean("hasDisplayCutout", false),
+                        o.optInt("cutoutCenterX", 0),
+                        o.optInt("cutoutTopPx", 0),
+                        o.optInt("cutoutBottomPx", 0),
+                        o.optInt("cutoutWidthPx", 0),
+                        o.optInt("cutoutHeightPx", 0)
+                );
+            } catch (Throwable ignored) {
+                return none();
+            }
+        }
+
+        public String toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("hasDisplayCutout", hasCutout);
+                o.put("cutoutCenterX", centerX);
+                o.put("cutoutTopPx", topPx);
+                o.put("cutoutBottomPx", bottomPx);
+                o.put("cutoutWidthPx", widthPx);
+                o.put("cutoutHeightPx", heightPx);
+            } catch (Throwable ignored) {
+            }
+            return o.toString();
+        }
+    }
+
     public static final class ActivityItem {
         public final String type;             // "run" | "study" | "sleep" | "detox"
         public final String label;
@@ -34,7 +145,7 @@ public final class IslandState {
         public final int targetSec;           // 0 if open-ended
         public final boolean paused;
         public final int colorArgb;
-        public final String metricPrimary;    // compact chip timer/metric from JS
+        public final String metricPrimary;
         public final String metricSecondary;
         public final int steps;
         public final double distanceKm;
@@ -112,9 +223,7 @@ public final class IslandState {
         public String richSubtitle(long nowMs) {
             if ("run".equals(type)) {
                 StringBuilder sb = new StringBuilder();
-                if (distanceKm > 0.0) {
-                    sb.append(String.format(Locale.US, "%.2f km", distanceKm));
-                }
+                if (distanceKm > 0.0) sb.append(String.format(Locale.US, "%.2f km", distanceKm));
                 if (!pace.isEmpty()) {
                     if (sb.length() > 0) sb.append(" · ");
                     sb.append(pace);
@@ -140,36 +249,49 @@ public final class IslandState {
         }
 
         public ActivityItem withPaused(boolean newPaused, long nowMs) {
-            return new ActivityItem(
-                    type, label, subtitle,
-                    liveElapsedSec(nowMs), targetSec, newPaused,
-                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps, pace, urgesSurfed, nowMs
-            );
+            return new ActivityItem(type, label, subtitle, liveElapsedSec(nowMs), targetSec, newPaused,
+                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps, pace, urgesSurfed, nowMs);
         }
 
         public ActivityItem withAddedSeconds(int addSec, long nowMs) {
             int nextTarget = targetSec > 0 ? targetSec + addSec : 0;
-            return new ActivityItem(
-                    type, label, subtitle,
-                    liveElapsedSec(nowMs), nextTarget, paused,
-                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps, pace, urgesSurfed, nowMs
-            );
+            return new ActivityItem(type, label, subtitle, liveElapsedSec(nowMs), nextTarget, paused,
+                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps, pace, urgesSurfed, nowMs);
         }
 
         public ActivityItem withLap(long nowMs) {
-            return new ActivityItem(
-                    type, label, subtitle,
-                    liveElapsedSec(nowMs), targetSec, paused,
-                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps + 1, pace, urgesSurfed, nowMs
-            );
+            return new ActivityItem(type, label, subtitle, liveElapsedSec(nowMs), targetSec, paused,
+                    colorArgb, metricPrimary, metricSecondary, steps, distanceKm, laps + 1, pace, urgesSurfed, nowMs);
         }
 
         public ActivityItem withSteps(int newSteps, double newKm, long nowMs) {
-            return new ActivityItem(
-                    type, label, subtitle,
-                    liveElapsedSec(nowMs), targetSec, paused,
-                    colorArgb, metricPrimary, metricSecondary, newSteps, newKm, laps, pace, urgesSurfed, nowMs
-            );
+            return new ActivityItem(type, label, subtitle, liveElapsedSec(nowMs), targetSec, paused,
+                    colorArgb, metricPrimary, metricSecondary, newSteps, newKm, laps, pace, urgesSurfed, nowMs);
+        }
+
+        public JSONObject toJsonObject(long nowMs) {
+            JSONObject o = new JSONObject();
+            try {
+                int liveElapsed = liveElapsedSec(nowMs);
+                o.put("type", type);
+                o.put("label", label);
+                o.put("subtitle", subtitle);
+                o.put("status", paused ? "paused" : "running");
+                o.put("elapsedSec", liveElapsed);
+                o.put("targetSec", targetSec);
+                o.put("remainingSec", targetSec > 0 ? Math.max(0, targetSec - liveElapsed) : JSONObject.NULL);
+                o.put("progress", progressPermille(nowMs) / 1000.0);
+                o.put("metricPrimary", shortChipText(nowMs));
+                o.put("metricSecondary", metricSecondary);
+                o.put("colorHex", String.format(Locale.US, "#%06X", 0xFFFFFF & colorArgb));
+                o.put("laps", laps);
+                o.put("distanceKm", distanceKm);
+                o.put("steps", steps);
+                o.put("pace", pace);
+                o.put("urgesSurfed", urgesSurfed);
+            } catch (Throwable ignored) {
+            }
+            return o;
         }
     }
 
@@ -179,13 +301,7 @@ public final class IslandState {
     public final String ambient;
     public final List<ActivityItem> activities;
 
-    public IslandState(
-            String primary,
-            String theme,
-            boolean overlayEnabled,
-            String ambient,
-            List<ActivityItem> activities
-    ) {
+    public IslandState(String primary, String theme, boolean overlayEnabled, String ambient, List<ActivityItem> activities) {
         this.primary = primary == null ? "" : primary;
         this.theme = "evening".equals(theme) ? "evening" : "day";
         this.overlayEnabled = overlayEnabled;
@@ -195,6 +311,29 @@ public final class IslandState {
 
     public static IslandState empty() {
         return new IslandState("", "day", false, "none", Collections.emptyList());
+    }
+
+    public static IslandState createStudyDetoxDual() {
+        long now = SystemClock.elapsedRealtime();
+        List<ActivityItem> items = new ArrayList<>();
+        items.add(new ActivityItem("study", "Deep Study", "Deep focus · Phone away", 0, 1500, false,
+                COLOR_MIND, "25:00", "Phone away", 0, 0.0, 0, "", 0, now));
+        items.add(new ActivityItem("detox", "Phone-Free", "Distracting apps muted", 0, 1500, false,
+                COLOR_DETOX, "25:00", "Shield on", 0, 0.0, 0, "", 0, now));
+        return new IslandState("study", "day", true, "none", items);
+    }
+
+    public static IslandState createQuickSingle(String type) {
+        long now = SystemClock.elapsedRealtime();
+        String norm = normalizeType(type);
+        int target = "run".equals(norm) ? 0 : ("sleep".equals(norm) ? 1800 : ("detox".equals(norm) ? 900 : 1500));
+        String sub = "run".equals(norm) ? "Live pace & steps"
+                : ("sleep".equals(norm) ? "4-4-6 Breathing rest"
+                : ("detox".equals(norm) ? "Stay off feeds" : "Deep focus session"));
+        List<ActivityItem> items = new ArrayList<>();
+        items.add(new ActivityItem(norm, defaultTitle(norm), sub, 0, target, false,
+                pillarColor(norm), formatSeconds(target), sub, 0, 0.0, 0, "", 0, now));
+        return new IslandState(norm, "day", true, "none", items);
     }
 
     public boolean isEmpty() {
@@ -219,14 +358,21 @@ public final class IslandState {
     }
 
     public boolean hasActiveRun() {
-        for (ActivityItem item : activities) {
-            if ("run".equals(item.type) && !item.paused) return true;
-        }
-        return false;
+        ActivityItem r = getRunActivity();
+        return r != null && !r.paused;
     }
 
     public boolean hasAnyRun() {
         return getRunActivity() != null;
+    }
+
+    public boolean hasDetoxProtectionActive() {
+        for (ActivityItem item : activities) {
+            if (!item.paused && ("detox".equals(item.type) || "study".equals(item.type))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public ActivityItem getRunActivity() {
@@ -234,6 +380,26 @@ public final class IslandState {
             if ("run".equals(item.type)) return item;
         }
         return null;
+    }
+
+    public String toJson() {
+        long now = SystemClock.elapsedRealtime();
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("updatedAt", System.currentTimeMillis());
+            obj.put("primary", primary.isEmpty() ? JSONObject.NULL : primary);
+            obj.put("activeCount", activities.size());
+            obj.put("theme", theme);
+            obj.put("overlayEnabled", overlayEnabled);
+            obj.put("ambient", ambient);
+            JSONArray arr = new JSONArray();
+            for (ActivityItem item : activities) {
+                arr.put(item.toJsonObject(now));
+            }
+            obj.put("activities", arr);
+        } catch (Throwable ignored) {
+        }
+        return obj.toString();
     }
 
     public static IslandState fromJson(String json) {
@@ -276,7 +442,7 @@ public final class IslandState {
                 }
             }
             return new IslandState(primary, theme, overlayEnabled, ambient, list);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return empty();
         }
     }
@@ -313,7 +479,6 @@ public final class IslandState {
             try {
                 return Color.parseColor(hex);
             } catch (IllegalArgumentException ignored) {
-                // fallback
             }
         }
         return pillarColor(type);
@@ -328,5 +493,10 @@ public final class IslandState {
             return String.format(Locale.US, "%d:%02d:%02d", h, m, rem);
         }
         return String.format(Locale.US, "%02d:%02d", m, rem);
+    }
+
+    private static float clamp(float val, float min, float max) {
+        if (Float.isNaN(val) || Float.isInfinite(val)) return min;
+        return Math.max(min, Math.min(max, val));
     }
 }

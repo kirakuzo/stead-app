@@ -71,8 +71,8 @@ echo "==> [3/7] Linking resources, manifest, and assets (minSdk=26, targetSdk=36
   -A "$ROOT_DIR/app/src/main/assets" \
   --min-sdk-version 26 \
   --target-sdk-version 36 \
-  --version-code 2 \
-  --version-name 1.0.1 \
+  --version-code 3 \
+  --version-name 2.0.0 \
   -o "$BUILD_DIR/base.apk" \
   "$BUILD_DIR/res.zip"
 

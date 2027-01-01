@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -49,9 +50,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Hardened Main Activity hosting the offline Stead web app inside an HTTPS-origin WebView.
- * All API 28/30/31/33+ framework classes are isolated behind version-gated static helper
- * classes so MainActivity itself loads cleanly across Android 8.0 through Android 16+.
+ * Hardened Main Activity (v2.0.0) hosting the offline Stead web app inside an HTTPS-origin WebView.
+ * All API 28/29/30/31/33+ framework classes are isolated behind version-gated static helper
+ * classes so MainActivity loads safely across Android 8.0 through Android 16+.
  */
 public final class MainActivity extends Activity {
 
@@ -70,6 +71,7 @@ public final class MainActivity extends Activity {
     private String lastPayloadJson = "";
     private String pendingActionType = null;
     private String pendingAction = null;
+    private String pendingIslandStateJson = null;
     // Stored as Object so API 26–32 ART never resolves android.window.OnBackInvokedCallback
     private Object backCallbackToken = null;
 
@@ -86,6 +88,9 @@ public final class MainActivity extends Activity {
 
         try {
             assetHandler = new LocalAssetHandler(this);
+            SteadDatabase.getInstance(this); // Warm SQLite early
+            AlarmScheduler.scheduleFromSaved(this);
+
             webView = new WebView(this);
             webView.setBackgroundColor(Color.parseColor("#F6F4EF"));
             webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -119,7 +124,6 @@ public final class MainActivity extends Activity {
             });
 
             setContentView(webView);
-            // Configure edge-to-edge AFTER setContentView so OEM decor views are initialized
             configureEdgeToEdge();
             registerBackDispatcher();
 
@@ -263,6 +267,14 @@ public final class MainActivity extends Activity {
                 topPx = Math.max(topPx, Api28CutoutHelper.safeInsetTop(wi));
             }
         }
+
+        // Capture real DisplayCutout camera punch-hole coordinates for AtomicIslandService
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            IslandState.CutoutMetrics cm = Api28CutoutHelper.extractMetrics(wi, screenW);
+            SteadDatabase.getInstance(this).put(SteadDatabase.KEY_CUTOUT_METRICS, cm.toJson());
+        }
+
         lastTopCssPx = Math.round(topPx / density);
         lastBottomCssPx = Math.round(bottomPx / density);
         if (pageReady) {
@@ -313,7 +325,12 @@ public final class MainActivity extends Activity {
     public void handleSyncIsland(String payloadJson) {
         lastPayloadJson = payloadJson == null ? "" : payloadJson;
         IslandState parsed = IslandState.fromJson(lastPayloadJson);
-        if (parsed.isEmpty()) {
+        IslandState.IslandConfig cfg = IslandState.IslandConfig.fromJson(
+                SteadDatabase.getInstance(this).get(SteadDatabase.KEY_ISLAND_CONFIG, "")
+        );
+        boolean keepIdle = cfg.idlePillEnabled && AtomicIslandService.isOverlayPrefEnabled(this) && Settings.canDrawOverlays(this);
+
+        if (parsed.isEmpty() && !keepIdle) {
             Intent stopIntent = new Intent(this, AtomicIslandService.class);
             stopIntent.setAction(AtomicIslandService.CMD_STOP);
             try {
@@ -322,17 +339,11 @@ public final class MainActivity extends Activity {
             }
             return;
         }
+
         Intent svc = new Intent(this, AtomicIslandService.class);
         svc.setAction(AtomicIslandService.CMD_SYNC);
         svc.putExtra(AtomicIslandService.EXTRA_PAYLOAD, lastPayloadJson);
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svc);
-            } else {
-                startService(svc);
-            }
-        } catch (Throwable ignored) {
-        }
+        startServiceCompat(svc);
     }
 
     public void handleSetOverlayEnabled(boolean enabled) {
@@ -353,24 +364,47 @@ public final class MainActivity extends Activity {
         Intent svc = new Intent(this, AtomicIslandService.class);
         svc.setAction(AtomicIslandService.CMD_OVERLAY_TOGGLE);
         svc.putExtra(AtomicIslandService.EXTRA_OVERLAY_ENABLED, enabled);
-        try {
-            startService(svc);
-        } catch (Throwable ignored) {
-        }
-        if (enabled && !lastPayloadJson.isEmpty()) {
-            handleSyncIsland(lastPayloadJson);
-        }
+        startServiceCompat(svc);
         pushPermissionState();
     }
 
-    public void openUsageAccessSettings() {
-        try {
-            startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
-        } catch (Throwable ignored) {
+    public void handleSetIslandConfig(String configJson) {
+        if (configJson == null || configJson.trim().isEmpty()) return;
+        IslandState.IslandConfig cfg = IslandState.IslandConfig.fromJson(configJson);
+        SteadDatabase.getInstance(this).put(SteadDatabase.KEY_ISLAND_CONFIG, cfg.toJson());
+        Intent svc = new Intent(this, AtomicIslandService.class);
+        svc.setAction(AtomicIslandService.CMD_CONFIG);
+        svc.putExtra(AtomicIslandService.EXTRA_CONFIG, cfg.toJson());
+        if (cfg.idlePillEnabled && AtomicIslandService.isOverlayPrefEnabled(this) && Settings.canDrawOverlays(this)) {
+            startServiceCompat(svc);
+        } else {
             try {
-                startActivity(new Intent(Settings.ACTION_SETTINGS));
-            } catch (Throwable ignored2) {
+                startService(svc);
+            } catch (Throwable ignored) {
             }
+        }
+    }
+
+    public void handleShowAlignmentGuide(int durationMs) {
+        if (!Settings.canDrawOverlays(this)) {
+            PermissionsHelper.openOverlaySettings(this);
+            return;
+        }
+        AtomicIslandService.setOverlayPrefEnabled(this, true);
+        Intent svc = new Intent(this, AtomicIslandService.class);
+        svc.setAction(AtomicIslandService.CMD_ALIGN_GUIDE);
+        svc.putExtra(AtomicIslandService.EXTRA_GUIDE_MS, durationMs > 0 ? durationMs : 5000);
+        startServiceCompat(svc);
+    }
+
+    private void startServiceCompat(Intent svc) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -434,6 +468,18 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void pushUsageSnapshot() {
+        if (!pageReady || !PermissionsHelper.isUsageStatsGranted(this)) return;
+        new Thread(() -> {
+            try {
+                String json = UsageStatsHelper.queryUsageSnapshotJson(MainActivity.this);
+                evalJs("window.SteadNative && window.SteadNative.onUsageStats && window.SteadNative.onUsageStats("
+                        + JSONObject.quote(json) + ");");
+            } catch (Throwable ignored) {
+            }
+        }).start();
+    }
+
     private void evalJs(String script) {
         if (webView == null) return;
         runOnUiThread(() -> {
@@ -460,9 +506,10 @@ public final class MainActivity extends Activity {
         if (requestCode == REQ_OVERLAY_SETTINGS) {
             if (pendingOverlayEnableAfterSettings && Settings.canDrawOverlays(this)) {
                 AtomicIslandService.setOverlayPrefEnabled(this, true);
-                if (!lastPayloadJson.isEmpty()) {
-                    handleSyncIsland(lastPayloadJson);
-                }
+                Intent svc = new Intent(this, AtomicIslandService.class);
+                svc.setAction(AtomicIslandService.CMD_OVERLAY_TOGGLE);
+                svc.putExtra(AtomicIslandService.EXTRA_OVERLAY_ENABLED, true);
+                startServiceCompat(svc);
             }
             pendingOverlayEnableAfterSettings = false;
             pushPermissionState();
@@ -478,6 +525,26 @@ public final class MainActivity extends Activity {
 
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
+
+        String quickType = intent.getStringExtra(SteadWidgetProvider.EXTRA_QUICK_START_TYPE);
+        if (quickType != null && !quickType.isEmpty()) {
+            String norm = IslandState.normalizeType(quickType);
+            int target = "run".equals(norm) ? 0 : ("sleep".equals(norm) ? 1800 : ("detox".equals(norm) ? 900 : 1500));
+            String json = "{\"action\":\"start\",\"type\":\"" + norm + "\",\"targetSec\":" + target
+                    + ("study".equals(norm) ? ",\"phoneAway\":true" : "") + "}";
+            IslandState quickState = "study".equals(norm)
+                    ? IslandState.createStudyDetoxDual()
+                    : IslandState.createQuickSingle(norm);
+            handleSyncIsland(quickState.toJson());
+            if (pageReady) {
+                dispatchIslandStateChange(json);
+            } else {
+                pendingIslandStateJson = json;
+            }
+            intent.removeExtra(SteadWidgetProvider.EXTRA_QUICK_START_TYPE);
+            return;
+        }
+
         String type = intent.getStringExtra(IslandActionReceiver.EXTRA_TYPE);
         String action = intent.getStringExtra(IslandActionReceiver.EXTRA_ACTION);
         if (type != null && action != null) {
@@ -495,6 +562,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         activeInstance = new WeakReference<>(this);
         pushPermissionState();
+        pushUsageSnapshot();
     }
 
     @Override
@@ -544,6 +612,21 @@ public final class MainActivity extends Activity {
         if (act == null || !act.pageReady) return;
         act.evalJs("window.SteadNative && window.SteadNative.onStepUpdate("
                 + steps + "," + distanceKm + ");");
+    }
+
+    public static void dispatchBrainrotNudge(String packageName, String label) {
+        MainActivity act = activeInstance.get();
+        if (act == null || !act.pageReady) return;
+        act.evalJs("window.SteadNative && window.SteadNative.onBrainrotNudge && window.SteadNative.onBrainrotNudge("
+                + JSONObject.quote(packageName == null ? "" : packageName) + ","
+                + JSONObject.quote(label == null ? "App" : label) + ");");
+    }
+
+    public static void dispatchIslandStateChange(String json) {
+        MainActivity act = activeInstance.get();
+        if (act == null || !act.pageReady || json == null) return;
+        act.evalJs("window.SteadNative && window.SteadNative.onIslandStateChange && window.SteadNative.onIslandStateChange("
+                + JSONObject.quote(json) + ");");
     }
 
     private final class SteadWebChromeClient extends WebChromeClient {
@@ -614,6 +697,20 @@ public final class MainActivity extends Activity {
             pageReady = true;
             evalJs("window.SteadNative && window.SteadNative.onInsets(" + lastTopCssPx + "," + lastBottomCssPx + ");");
             pushPermissionState();
+            pushUsageSnapshot();
+
+            // Flush widget / Quick Settings tile / notification actions queued before page loaded
+            if (pendingIslandStateJson != null) {
+                String j = pendingIslandStateJson;
+                pendingIslandStateJson = null;
+                dispatchIslandStateChange(j);
+            } else {
+                String dbPending = SteadDatabase.getInstance(MainActivity.this).get(SteadDatabase.KEY_PENDING_ISLAND_ACTION, "");
+                if (dbPending != null && !dbPending.isEmpty()) {
+                    SteadDatabase.getInstance(MainActivity.this).remove(SteadDatabase.KEY_PENDING_ISLAND_ACTION);
+                    dispatchIslandStateChange(dbPending);
+                }
+            }
             if (pendingActionType != null && pendingAction != null) {
                 String t = pendingActionType;
                 String a = pendingAction;
@@ -630,6 +727,48 @@ public final class MainActivity extends Activity {
         static int safeInsetTop(WindowInsets wi) {
             DisplayCutout dc = wi.getDisplayCutout();
             return dc != null ? dc.getSafeInsetTop() : 0;
+        }
+
+        static IslandState.CutoutMetrics extractMetrics(WindowInsets wi, int screenWidthPx) {
+            DisplayCutout dc = wi.getDisplayCutout();
+            if (dc == null) return IslandState.CutoutMetrics.none();
+            Rect topRect = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Rect r = Api29CutoutTopHelper.boundingRectTop(dc);
+                if (r != null && !r.isEmpty()) topRect = r;
+            }
+            if (topRect == null) {
+                List<Rect> rects = dc.getBoundingRects();
+                if (rects != null) {
+                    for (Rect r : rects) {
+                        if (r != null && !r.isEmpty() && r.top <= dc.getSafeInsetTop() + 40) {
+                            topRect = r;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (topRect != null) {
+                return new IslandState.CutoutMetrics(
+                        true,
+                        topRect.centerX(),
+                        topRect.top,
+                        topRect.bottom,
+                        topRect.width(),
+                        topRect.height()
+                );
+            }
+            int safeTop = dc.getSafeInsetTop();
+            if (safeTop > 0) {
+                return new IslandState.CutoutMetrics(true, screenWidthPx / 2, 0, safeTop, 0, safeTop);
+            }
+            return IslandState.CutoutMetrics.none();
+        }
+    }
+
+    private static final class Api29CutoutTopHelper {
+        static Rect boundingRectTop(DisplayCutout dc) {
+            return dc.getBoundingRectTop();
         }
     }
 

@@ -3,6 +3,7 @@ package app.stead.living;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -14,36 +15,50 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
 /**
- * OriginOS 6-style Floating Atomic Island Overlay drawn cleanly via WindowManager.
- * - Obsidian glass capsule (#0E1211) with subtle inner specular hairline (#26302E)
- * - Compact single pill OR Dual Split Capsule (main pill + detached circular secondary bubble!)
- * - Horizontal drag along top safe area
- * - Tap to expand into an interactive Atomic Card (Pause/Resume, Lap / +5m, Finish, Open Stead)
+ * OriginOS 6 / Vivo T3 5G Camera Punch-Hole Atomic Island Overlay.
+ *
+ * - Wraps around the center camera punch-hole with a dedicated clear gap (`cameraGapDp`)
+ *   so text and progress indicators never overlap the physical front lens.
+ * - Supports Idle Home-Screen Pill (live clock + quick-launcher card), Single Active Pill,
+ *   Dual Split Capsule (detached secondary bubble), 5s Calibration Alignment Guide, and
+ *   calm Brainrot Nudge banner with 1-tap "Back to Stead".
  */
 public final class IslandOverlayView extends View {
 
     public interface Callback {
         void onControlAction(String type, String action);
+        void onQuickStart(String type);
         void onCyclePrimary();
         void onHorizontalDrag(float deltaRawX);
         void onExpandChanged(boolean expanded);
+        void onBackToStead();
+        void onDismissNudge();
     }
 
     private static final int OBSIDIAN_BG = 0xFA0E1211;
-    private static final int SPECULAR_HAIRLINE = 0x663A4642;
+    private static final int SPECULAR_HAIRLINE = 0x703A4642;
     private static final int CARD_SURFACE_BTN = 0xFF1A2220;
     private static final int INK_LIGHT = 0xFFF4F2EC;
     private static final int INK_MUTED = 0xFF9BA7A3;
     private static final int TRACK_BG = 0xFF28322F;
     private static final int SHADOW_COLOR = 0x66000000;
+    private static final int GUIDE_AMBER = 0xFFE5B454;
 
     private final float dp;
     private final float touchSlop;
     private final Callback callback;
+    private final SimpleDateFormat clockFmt = new SimpleDateFormat("HH:mm", Locale.US);
 
     private IslandState state = IslandState.empty();
+    private IslandState.IslandConfig config = IslandState.IslandConfig.defaults();
     private boolean expanded = false;
+    private boolean alignmentGuide = false;
+    private String nudgeLabel = null;
     private int pulsePhase = 0;
 
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -51,6 +66,7 @@ public final class IslandOverlayView extends View {
     private final Paint accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint guidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint subPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint monoPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -66,9 +82,9 @@ public final class IslandOverlayView extends View {
     private final RectF btnOpenRect = new RectF();
     private final RectF closeRect = new RectF();
     private final RectF swapChipRect = new RectF();
+    private final RectF[] quickRects = new RectF[]{new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
 
     private float downX = 0f;
-    private float downY = 0f;
     private float lastRawX = 0f;
     private boolean dragging = false;
 
@@ -87,6 +103,11 @@ public final class IslandOverlayView extends View {
         trackPaint.setStyle(Paint.Style.FILL);
         trackPaint.setColor(TRACK_BG);
 
+        guidePaint.setStyle(Paint.Style.STROKE);
+        guidePaint.setStrokeWidth(1.5f * dp);
+        guidePaint.setColor(GUIDE_AMBER);
+        guidePaint.setPathEffect(new DashPathEffect(new float[]{6f * dp, 4f * dp}, 0f));
+
         titlePaint.setColor(INK_LIGHT);
         titlePaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
 
@@ -103,15 +124,41 @@ public final class IslandOverlayView extends View {
         btnPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         btnPaint.setTextAlign(Paint.Align.CENTER);
 
-        setLayerType(LAYER_TYPE_SOFTWARE, null); // Crisp drop shadow on capsule
+        setLayerType(LAYER_TYPE_SOFTWARE, null);
         setContentDescription("Stead Atomic Island");
     }
 
     public void setState(IslandState newState) {
         this.state = newState == null ? IslandState.empty() : newState;
-        if (this.state.isEmpty() && expanded) {
+        if (this.state.isEmpty() && !config.idlePillEnabled && expanded && nudgeLabel == null) {
             expanded = false;
             if (callback != null) callback.onExpandChanged(false);
+        }
+        requestLayout();
+        invalidate();
+    }
+
+    public void setConfig(IslandState.IslandConfig newConfig) {
+        this.config = newConfig == null ? IslandState.IslandConfig.defaults() : newConfig;
+        requestLayout();
+        invalidate();
+    }
+
+    public void setAlignmentGuide(boolean active) {
+        this.alignmentGuide = active;
+        if (active && expanded) {
+            expanded = false;
+            if (callback != null) callback.onExpandChanged(false);
+        }
+        requestLayout();
+        invalidate();
+    }
+
+    public void setBrainrotNudge(String appLabel) {
+        this.nudgeLabel = (appLabel == null || appLabel.isEmpty()) ? null : appLabel;
+        if (this.nudgeLabel != null && !expanded) {
+            expanded = true;
+            if (callback != null) callback.onExpandChanged(true);
         }
         requestLayout();
         invalidate();
@@ -124,6 +171,7 @@ public final class IslandOverlayView extends View {
     public void setExpanded(boolean exp) {
         if (this.expanded == exp) return;
         this.expanded = exp;
+        if (!exp) nudgeLabel = null;
         if (callback != null) callback.onExpandChanged(exp);
         requestLayout();
         invalidate();
@@ -134,21 +182,33 @@ public final class IslandOverlayView extends View {
         invalidate();
     }
 
+    public int compactPillHeightPx() {
+        return Math.round(38f * dp);
+    }
+
     public int desiredWidthPx() {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
         if (expanded) {
-            int screenW = getResources().getDisplayMetrics().widthPixels;
-            return Math.min(screenW - Math.round(24 * dp), Math.round(332 * dp));
+            return Math.min(screenW - Math.round(24 * dp), Math.round(344 * dp));
         }
         boolean dual = state.getSecondary() != null;
-        return Math.round((dual ? 268f : 216f) * dp);
+        boolean idle = state.isEmpty();
+        float gap = config.cameraGapDp;
+        float base = idle ? (122f + gap) : (178f + gap);
+        float scaled = base * config.widthScale;
+        if (dual) scaled += 48f; // detached circular secondary bubble
+        if (alignmentGuide) scaled = Math.max(scaled, 220f + gap);
+        return Math.min(screenW - Math.round(12 * dp), Math.round(scaled * dp));
     }
 
     public int desiredHeightPx() {
         if (expanded) {
+            if (nudgeLabel != null) return Math.round(142f * dp);
+            if (state.isEmpty()) return Math.round(138f * dp);
             boolean dual = state.getSecondary() != null;
             return Math.round((dual ? 212f : 180f) * dp);
         }
-        return Math.round(52f * dp);
+        return Math.round((alignmentGuide ? 62f : 48f) * dp);
     }
 
     @Override
@@ -159,87 +219,126 @@ public final class IslandOverlayView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        IslandState.ActivityItem primary = state.getPrimary();
-        if (primary == null) return;
         long now = SystemClock.elapsedRealtime();
 
         if (expanded) {
-            drawExpandedCard(canvas, primary, state.getSecondary(), now);
-        } else {
-            drawCompactPill(canvas, primary, state.getSecondary(), now);
+            if (nudgeLabel != null) {
+                drawNudgeCard(canvas);
+            } else if (state.isEmpty()) {
+                drawIdleLauncherCard(canvas);
+            } else {
+                drawExpandedCard(canvas, state.getPrimary(), state.getSecondary(), now);
+            }
+            return;
+        }
+
+        drawCompactPunchHolePill(canvas, state.getPrimary(), state.getSecondary(), now);
+        if (alignmentGuide) {
+            drawAlignmentOverlay(canvas);
         }
     }
 
-    private void drawCompactPill(Canvas canvas, IslandState.ActivityItem primary, IslandState.ActivityItem secondary, long now) {
+    private void drawCompactPunchHolePill(Canvas canvas, IslandState.ActivityItem primary, IslandState.ActivityItem secondary, long now) {
+        float h = 36f * dp;
+        float top = (alignmentGuide ? 8f : 6f) * dp;
         float pad = 6f * dp;
-        float h = getHeight() - pad * 2f;
-        float gap = 8f * dp;
+        float gapBetweenBubble = 8f * dp;
         float bubbleSize = h;
-        float pillRight = secondary != null ? getWidth() - pad - bubbleSize - gap : getWidth() - pad;
+        float pillRight = secondary != null ? getWidth() - pad - bubbleSize - gapBetweenBubble : getWidth() - pad;
 
-        mainRect.set(pad, pad, pillRight, pad + h);
+        mainRect.set(pad, top, pillRight, top + h);
         float radius = h / 2f;
 
-        // Soft ambient drop shadow + obsidian capsule
         bgPaint.setColor(OBSIDIAN_BG);
-        bgPaint.setShadowLayer(8f * dp, 0f, 3f * dp, SHADOW_COLOR);
+        bgPaint.setShadowLayer(7f * dp, 0f, 2.5f * dp, SHADOW_COLOR);
         canvas.drawRoundRect(mainRect, radius, radius, bgPaint);
         bgPaint.clearShadowLayer();
         canvas.drawRoundRect(mainRect, radius, radius, strokePaint);
 
-        // Live progress micro-bar along bottom inner edge
-        float progress = primary.progressPermille(now) / 1000f;
-        float barMargin = 18f * dp;
-        float barY = mainRect.bottom - 4.5f * dp;
-        float barW = Math.max(0f, mainRect.width() - barMargin * 2f);
-        trackPaint.setColor(0x44FFFFFF);
-        progressRect.set(mainRect.left + barMargin, barY, mainRect.left + barMargin + barW, barY + 2f * dp);
-        canvas.drawRoundRect(progressRect, dp, dp, trackPaint);
-        accentPaint.setColor(primary.colorArgb);
-        progressRect.right = progressRect.left + Math.max(4f * dp, barW * progress);
-        canvas.drawRoundRect(progressRect, dp, dp, accentPaint);
+        // Reserved empty center zone for the physical front camera punch-hole
+        float pillCenterX = mainRect.centerX();
+        float cy = mainRect.centerY();
+        float halfHole = Math.max(0f, (config.cameraGapDp * dp) / 2f);
+        float leftWingEnd = pillCenterX - halfHole - 4f * dp;
+        float rightWingStart = pillCenterX + halfHole + 4f * dp;
 
-        // Pillar breathing orb dot
-        float cx = mainRect.left + 19f * dp;
-        float cy = mainRect.centerY() - 1f * dp;
-        float orbR = primary.paused ? 5.5f * dp : (5.5f + (pulsePhase % 2 == 0 ? 1.1f : 0f)) * dp;
+        if (primary == null) {
+            // Calm Idle Home-Screen Pill: [eucalyptus dot + "Stead"]  [ HOLE ]  [HH:mm]
+            float orbX = mainRect.left + 15f * dp;
+            accentPaint.setColor(IslandState.COLOR_MIND);
+            canvas.drawCircle(orbX, cy, 4.5f * dp, accentPaint);
+
+            titlePaint.setTextSize(11.5f * dp);
+            float lblAvail = Math.max(0f, leftWingEnd - (orbX + 10f * dp));
+            if (lblAvail > 24f * dp) {
+                String lbl = TextUtils.ellipsize("Stead", titlePaint, lblAvail, TextUtils.TruncateAt.END).toString();
+                Paint.FontMetrics tfm = titlePaint.getFontMetrics();
+                canvas.drawText(lbl, orbX + 10f * dp, cy - (tfm.ascent + tfm.descent) / 2f, titlePaint);
+            }
+
+            monoPaint.setTextSize(11.5f * dp);
+            String clock = clockFmt.format(new Date());
+            float cw = monoPaint.measureText(clock);
+            float cx = Math.max(rightWingStart, mainRect.right - 13f * dp - cw);
+            Paint.FontMetrics mfm = monoPaint.getFontMetrics();
+            canvas.drawText(clock, cx, cy - (mfm.ascent + mfm.descent) / 2f, monoPaint);
+            bubbleRect.setEmpty();
+            return;
+        }
+
+        // Active session: LEFT wing = pulsing pillar orb + truncated label; RIGHT wing = tabular chip timer
+        float orbX = mainRect.left + 16f * dp;
+        float orbR = primary.paused ? 4.8f * dp : (4.8f + (pulsePhase % 2 == 0 ? 0.9f : 0f)) * dp;
         accentPaint.setColor(Color.argb(72, Color.red(primary.colorArgb), Color.green(primary.colorArgb), Color.blue(primary.colorArgb)));
-        canvas.drawCircle(cx, cy, orbR + 3.2f * dp, accentPaint);
+        canvas.drawCircle(orbX, cy, orbR + 2.8f * dp, accentPaint);
         accentPaint.setColor(primary.colorArgb);
-        canvas.drawCircle(cx, cy, orbR, accentPaint);
+        canvas.drawCircle(orbX, cy, orbR, accentPaint);
 
-        // Tabular chip timer on right side of pill
-        monoPaint.setTextSize(12.5f * dp);
+        titlePaint.setTextSize(11.5f * dp);
+        float labelX = orbX + 11f * dp;
+        float labelAvail = Math.max(0f, leftWingEnd - labelX);
+        if (labelAvail > 18f * dp) {
+            String label = TextUtils.ellipsize(primary.label, titlePaint, labelAvail, TextUtils.TruncateAt.END).toString();
+            Paint.FontMetrics tfm = titlePaint.getFontMetrics();
+            canvas.drawText(label, labelX, cy - (tfm.ascent + tfm.descent) / 2f, titlePaint);
+        }
+
+        monoPaint.setTextSize(11.5f * dp);
         String chip = primary.shortChipText(now);
         float chipW = monoPaint.measureText(chip);
-        float chipX = mainRect.right - 14f * dp - chipW;
+        float chipX = Math.max(rightWingStart, mainRect.right - 13f * dp - chipW);
         Paint.FontMetrics mfm = monoPaint.getFontMetrics();
         canvas.drawText(chip, chipX, cy - (mfm.ascent + mfm.descent) / 2f, monoPaint);
 
-        // Truncated activity label
-        titlePaint.setTextSize(12.5f * dp);
-        float labelX = cx + 13f * dp;
-        float labelAvail = Math.max(20f * dp, chipX - labelX - 8f * dp);
-        String label = TextUtils.ellipsize(primary.label, titlePaint, labelAvail, TextUtils.TruncateAt.END).toString();
-        Paint.FontMetrics tfm = titlePaint.getFontMetrics();
-        canvas.drawText(label, labelX, cy - (tfm.ascent + tfm.descent) / 2f, titlePaint);
+        // Subtle progress bar strictly on the outer right wing bottom edge (never under lens!)
+        float prog = primary.progressPermille(now) / 1000f;
+        float barStart = Math.max(rightWingStart, mainRect.right - 54f * dp);
+        float barEnd = mainRect.right - 14f * dp;
+        if (barEnd > barStart + 10f * dp) {
+            float barY = mainRect.bottom - 4.2f * dp;
+            trackPaint.setColor(0x44FFFFFF);
+            progressRect.set(barStart, barY, barEnd, barY + 2f * dp);
+            canvas.drawRoundRect(progressRect, dp, dp, trackPaint);
+            accentPaint.setColor(primary.colorArgb);
+            progressRect.right = barStart + Math.max(3f * dp, (barEnd - barStart) * prog);
+            canvas.drawRoundRect(progressRect, dp, dp, accentPaint);
+        }
 
-        // OriginOS 6 Dual Split Capsule detached bubble
+        // OriginOS 6 detached secondary circular bubble
         if (secondary != null) {
-            float bLeft = pillRight + gap;
-            bubbleRect.set(bLeft, pad, bLeft + bubbleSize, pad + bubbleSize);
+            float bLeft = pillRight + gapBetweenBubble;
+            bubbleRect.set(bLeft, top, bLeft + bubbleSize, top + bubbleSize);
             bgPaint.setColor(OBSIDIAN_BG);
-            bgPaint.setShadowLayer(8f * dp, 0f, 3f * dp, SHADOW_COLOR);
+            bgPaint.setShadowLayer(7f * dp, 0f, 2.5f * dp, SHADOW_COLOR);
             canvas.drawOval(bubbleRect, bgPaint);
             bgPaint.clearShadowLayer();
             canvas.drawOval(bubbleRect, strokePaint);
 
-            // Colored progress arc ring inside secondary bubble
             ringPaint.setStyle(Paint.Style.STROKE);
-            ringPaint.setStrokeWidth(2.6f * dp);
+            ringPaint.setStrokeWidth(2.4f * dp);
             ringPaint.setStrokeCap(Paint.Cap.BUTT);
             ringPaint.setColor(TRACK_BG);
-            float inset = 7f * dp;
+            float inset = 6.5f * dp;
             arcRect.set(bubbleRect.left + inset, bubbleRect.top + inset, bubbleRect.right - inset, bubbleRect.bottom - inset);
             canvas.drawArc(arcRect, 0, 360, false, ringPaint);
             ringPaint.setColor(secondary.colorArgb);
@@ -247,12 +346,104 @@ public final class IslandOverlayView extends View {
             float sweep = Math.max(25f, secondary.progressPermille(now) * 0.36f);
             canvas.drawArc(arcRect, -90, sweep, false, ringPaint);
 
-            // Inner tinted dot
             accentPaint.setColor(secondary.colorArgb);
-            canvas.drawCircle(bubbleRect.centerX(), bubbleRect.centerY(), 4.5f * dp, accentPaint);
+            canvas.drawCircle(bubbleRect.centerX(), bubbleRect.centerY(), 4f * dp, accentPaint);
         } else {
             bubbleRect.setEmpty();
         }
+    }
+
+    private void drawAlignmentOverlay(Canvas canvas) {
+        float cx = mainRect.centerX();
+        float cy = mainRect.centerY();
+        float halfHole = Math.max(10f * dp, (config.cameraGapDp * dp) / 2f);
+
+        // Camera hole circle outline + dashed vertical center axis
+        canvas.drawCircle(cx, cy, Math.min(14f * dp, halfHole), guidePaint);
+        canvas.drawLine(cx, 0f, cx, getHeight(), guidePaint);
+        canvas.drawLine(mainRect.left, cy, mainRect.right, cy, guidePaint);
+
+        // Dimension label below pill
+        subPaint.setTextSize(10.5f * dp);
+        subPaint.setColor(GUIDE_AMBER);
+        subPaint.setTextAlign(Paint.Align.CENTER);
+        String readout = String.format(Locale.US, "ALIGN  y:%+.0fdp · gap:%.0fdp · %.2fx",
+                config.yOffsetDp, config.cameraGapDp, config.widthScale);
+        canvas.drawText(readout, cx, mainRect.bottom + 14f * dp, subPaint);
+        subPaint.setTextAlign(Paint.Align.LEFT);
+        subPaint.setColor(INK_MUTED);
+    }
+
+    private void drawIdleLauncherCard(Canvas canvas) {
+        float pad = 8f * dp;
+        mainRect.set(pad, pad, getWidth() - pad, getHeight() - pad);
+        bgPaint.setColor(OBSIDIAN_BG);
+        bgPaint.setShadowLayer(12f * dp, 0f, 5f * dp, SHADOW_COLOR);
+        canvas.drawRoundRect(mainRect, 26f * dp, 26f * dp, bgPaint);
+        bgPaint.clearShadowLayer();
+        canvas.drawRoundRect(mainRect, 26f * dp, 26f * dp, strokePaint);
+
+        float left = mainRect.left + 16f * dp;
+        float right = mainRect.right - 16f * dp;
+        float top = mainRect.top + 14f * dp;
+
+        accentPaint.setColor(IslandState.COLOR_MIND);
+        canvas.drawCircle(left + 6f * dp, top + 9f * dp, 5f * dp, accentPaint);
+        titlePaint.setTextSize(13.5f * dp);
+        canvas.drawText("Stead · Quick Start", left + 18f * dp, top + 13.5f * dp, titlePaint);
+
+        closeRect.set(right - 28f * dp, top - 3f * dp, right + 2f * dp, top + 23f * dp);
+        bgPaint.setColor(CARD_SURFACE_BTN);
+        canvas.drawRoundRect(closeRect, 12f * dp, 12f * dp, bgPaint);
+        btnPaint.setTextSize(15f * dp);
+        btnPaint.setColor(INK_MUTED);
+        canvas.drawText("–", closeRect.centerX(), closeRect.centerY() + 5f * dp, btnPaint);
+
+        float btnY = top + 38f * dp;
+        float btnH = 48f * dp;
+        float gap = 6f * dp;
+        float btnW = (right - left - gap * 4f) / 5f;
+        String[] labels = {"Study", "Run", "Detox", "Sleep", "Open"};
+        int[] fills = {IslandState.COLOR_MIND, 0xFFA14222, IslandState.COLOR_DETOX, IslandState.COLOR_SLEEP, CARD_SURFACE_BTN};
+
+        for (int i = 0; i < 5; i++) {
+            float bx = left + i * (btnW + gap);
+            quickRects[i].set(bx, btnY, bx + btnW, btnY + btnH);
+            drawButton(canvas, quickRects[i], labels[i], fills[i], INK_LIGHT);
+        }
+    }
+
+    private void drawNudgeCard(Canvas canvas) {
+        float pad = 8f * dp;
+        mainRect.set(pad, pad, getWidth() - pad, getHeight() - pad);
+        bgPaint.setColor(OBSIDIAN_BG);
+        bgPaint.setShadowLayer(12f * dp, 0f, 5f * dp, SHADOW_COLOR);
+        canvas.drawRoundRect(mainRect, 26f * dp, 26f * dp, bgPaint);
+        bgPaint.clearShadowLayer();
+        strokePaint.setColor(IslandState.COLOR_WARM);
+        canvas.drawRoundRect(mainRect, 26f * dp, 26f * dp, strokePaint);
+        strokePaint.setColor(SPECULAR_HAIRLINE);
+
+        float left = mainRect.left + 18f * dp;
+        float right = mainRect.right - 18f * dp;
+        float top = mainRect.top + 16f * dp;
+
+        accentPaint.setColor(IslandState.COLOR_WARM);
+        canvas.drawCircle(left + 6f * dp, top + 9f * dp, 5.5f * dp, accentPaint);
+        titlePaint.setTextSize(14f * dp);
+        canvas.drawText("Pause " + nudgeLabel + "?", left + 18f * dp, top + 14f * dp, titlePaint);
+
+        subPaint.setTextSize(12f * dp);
+        canvas.drawText("Your Phone-Free focus session is still live.", left, top + 36f * dp, subPaint);
+
+        float btnY = top + 52f * dp;
+        float btnH = 44f * dp;
+        float gap = 8f * dp;
+        float backW = (right - left - gap) * 0.64f;
+        btnOpenRect.set(left, btnY, left + backW, btnY + btnH);
+        btnFinishRect.set(btnOpenRect.right + gap, btnY, right, btnY + btnH);
+        drawButton(canvas, btnOpenRect, "Back to Stead", IslandState.COLOR_MIND, INK_LIGHT);
+        drawButton(canvas, btnFinishRect, "Dismiss", CARD_SURFACE_BTN, INK_MUTED);
     }
 
     private void drawExpandedCard(Canvas canvas, IslandState.ActivityItem primary, IslandState.ActivityItem secondary, long now) {
@@ -270,7 +461,6 @@ public final class IslandOverlayView extends View {
         float right = mainRect.right - 18f * dp;
         float top = mainRect.top + 16f * dp;
 
-        // Top row: pillar orb + title + collapse "−" button
         accentPaint.setColor(primary.colorArgb);
         canvas.drawCircle(left + 6f * dp, top + 10f * dp, 5.5f * dp, accentPaint);
 
@@ -278,7 +468,6 @@ public final class IslandOverlayView extends View {
         String header = TextUtils.ellipsize(primary.label, titlePaint, (right - left) - 110f * dp, TextUtils.TruncateAt.END).toString();
         canvas.drawText(header, left + 18f * dp, top + 14.5f * dp, titlePaint);
 
-        // Collapse chip
         closeRect.set(right - 28f * dp, top - 2f * dp, right + 2f * dp, top + 24f * dp);
         bgPaint.setColor(CARD_SURFACE_BTN);
         canvas.drawRoundRect(closeRect, 12f * dp, 12f * dp, bgPaint);
@@ -286,7 +475,6 @@ public final class IslandOverlayView extends View {
         btnPaint.setColor(INK_MUTED);
         canvas.drawText("–", closeRect.centerX(), closeRect.centerY() + 5f * dp, btnPaint);
 
-        // Big timer readout + subtitle
         float timerY = top + 52f * dp;
         monoPaint.setTextSize(28f * dp);
         canvas.drawText(primary.formattedTimer(now), left, timerY, monoPaint);
@@ -295,7 +483,6 @@ public final class IslandOverlayView extends View {
         String sub = TextUtils.ellipsize(primary.richSubtitle(now), subPaint, right - left, TextUtils.TruncateAt.END).toString();
         canvas.drawText(sub, left, timerY + 18f * dp, subPaint);
 
-        // Progress bar
         float barY = timerY + 28f * dp;
         float barH = 6f * dp;
         progressRect.set(left, barY, right, barY + barH);
@@ -308,7 +495,6 @@ public final class IslandOverlayView extends View {
 
         float nextY = barY + 16f * dp;
 
-        // Optional dual-activity swap chip
         if (secondary != null) {
             swapChipRect.set(left, nextY, right, nextY + 26f * dp);
             bgPaint.setColor(0xFF151C1A);
@@ -326,7 +512,7 @@ public final class IslandOverlayView extends View {
             swapChipRect.setEmpty();
         }
 
-        // Action row: Pause/Resume | [Lap (run) or +5m (targetSec > 0)] | Finish | Open
+        // Action row: WCAG AA fills (>= 5.34:1) & 44dp touch height
         float btnGap = 6f * dp;
         float totalW = right - left;
         float btnH = 44f * dp;
@@ -348,8 +534,7 @@ public final class IslandOverlayView extends View {
 
         drawButton(canvas, btnPauseRect, primary.paused ? "Resume" : "Pause", pauseFill, INK_LIGHT);
         if (hasMidBtn) {
-            String midLabel = "run".equals(primary.type) ? "Lap" : "+5m";
-            drawButton(canvas, btnSecondaryRect, midLabel, CARD_SURFACE_BTN, INK_LIGHT);
+            drawButton(canvas, btnSecondaryRect, "run".equals(primary.type) ? "Lap" : "+5m", CARD_SURFACE_BTN, INK_LIGHT);
         }
         drawButton(canvas, btnFinishRect, "Finish", CARD_SURFACE_BTN, 0xFFE6B1A0);
         drawButton(canvas, btnOpenRect, "Open", CARD_SURFACE_BTN, INK_LIGHT);
@@ -366,11 +551,9 @@ public final class IslandOverlayView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (state.isEmpty()) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = event.getX();
-                downY = event.getY();
                 lastRawX = event.getRawX();
                 dragging = false;
                 return true;
@@ -391,9 +574,7 @@ public final class IslandOverlayView extends View {
                     dragging = false;
                     return true;
                 }
-                float x = event.getX();
-                float y = event.getY();
-                handleTap(x, y);
+                handleTap(event.getX(), event.getY());
                 performClick();
                 return true;
             }
@@ -411,9 +592,6 @@ public final class IslandOverlayView extends View {
     }
 
     private void handleTap(float x, float y) {
-        IslandState.ActivityItem primary = state.getPrimary();
-        if (primary == null) return;
-
         if (!expanded) {
             if (!bubbleRect.isEmpty() && bubbleRect.contains(x, y)) {
                 if (callback != null) callback.onCyclePrimary();
@@ -425,7 +603,45 @@ public final class IslandOverlayView extends View {
             return;
         }
 
-        // Expanded card hit tests
+        if (nudgeLabel != null) {
+            if (btnOpenRect.contains(x, y)) {
+                nudgeLabel = null;
+                setExpanded(false);
+                if (callback != null) callback.onBackToStead();
+                return;
+            }
+            nudgeLabel = null;
+            setExpanded(false);
+            if (callback != null) callback.onDismissNudge();
+            return;
+        }
+
+        if (state.isEmpty()) {
+            if (closeRect.contains(x, y)) {
+                setExpanded(false);
+                return;
+            }
+            String[] types = {"study", "run", "detox", "sleep", "open"};
+            for (int i = 0; i < 5; i++) {
+                if (quickRects[i].contains(x, y)) {
+                    setExpanded(false);
+                    if (callback != null) {
+                        if ("open".equals(types[i])) {
+                            callback.onControlAction("system", "open");
+                        } else {
+                            callback.onQuickStart(types[i]);
+                        }
+                    }
+                    return;
+                }
+            }
+            setExpanded(false);
+            return;
+        }
+
+        IslandState.ActivityItem primary = state.getPrimary();
+        if (primary == null) return;
+
         if (closeRect.contains(x, y)) {
             setExpanded(false);
             return;
@@ -452,7 +668,6 @@ public final class IslandOverlayView extends View {
             setExpanded(false);
             return;
         }
-        // Tapping non-button area collapses back to compact pill
         setExpanded(false);
     }
 }

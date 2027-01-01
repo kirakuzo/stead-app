@@ -3,8 +3,10 @@
  * Key: `stead_state_v1`, zero external dependencies.
  */
 
+import { bridge } from './bridge.js';
+
 const STORAGE_KEY = 'stead_state_v1';
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const MAX_ACTIVE_SKILLS = 3;
 
 const PILLAR_COLORS = {
@@ -102,6 +104,47 @@ function emptyDay() {
   };
 }
 
+function defaultIslandConfig() {
+  return {
+    yOffsetDp: 0,
+    cameraGapDp: 38,
+    widthScale: 1.0,
+    idlePillEnabled: true,
+    brainrotNudge: true,
+    liveUpdateEnabled: true,
+  };
+}
+
+function defaultAlarms() {
+  return {
+    workStopEnabled: true,
+    bedtimeEnabled: true,
+    morningEnabled: true,
+  };
+}
+
+function defaultSync() {
+  return {
+    serverUrl: '',
+    syncKey: '',
+    deviceName: 'Stead Device',
+    lastSyncedAt: null,
+  };
+}
+
+function defaultAndroidUsage() {
+  return {
+    granted: false,
+    updatedAt: null,
+    todayScreenMins: 0,
+    yesterdayScreenMins: 0,
+    todayBrainrotMins: 0,
+    yesterdayBrainrotMins: 0,
+    pickupsToday: 0,
+    topApps: [],
+  };
+}
+
 function defaultProfile() {
   return {
     name: 'Friend',
@@ -122,6 +165,9 @@ function defaultProfile() {
     soundEnabled: true,
     soundVolume: 0.45,
     caffeineWindowHrs: 9,
+    islandConfig: defaultIslandConfig(),
+    alarms: defaultAlarms(),
+    sync: defaultSync(),
   };
 }
 
@@ -314,6 +360,7 @@ function buildSampleState() {
     skills,
     notes,
     sessions,
+    androidUsage: defaultAndroidUsage(),
   };
 }
 
@@ -333,6 +380,7 @@ function buildFreshState(existingProfile) {
     skills: [],
     notes: [],
     sessions: [],
+    androidUsage: defaultAndroidUsage(),
   };
 }
 
@@ -396,6 +444,25 @@ function sanitizeState(raw) {
     soundEnabled: p.soundEnabled !== undefined ? Boolean(p.soundEnabled) : true,
     soundVolume: clamp(Number(p.soundVolume ?? baseProfile.soundVolume), 0, 1),
     caffeineWindowHrs: clamp(Number(p.caffeineWindowHrs ?? baseProfile.caffeineWindowHrs), 6, 12),
+    islandConfig: {
+      yOffsetDp: clamp(Math.round(Number(p.islandConfig?.yOffsetDp ?? 0)), -20, 30),
+      cameraGapDp: clamp(Math.round(Number(p.islandConfig?.cameraGapDp ?? 38)), 0, 72),
+      widthScale: Math.round(clamp(Number(p.islandConfig?.widthScale ?? 1.0), 0.8, 1.25) * 100) / 100,
+      idlePillEnabled: p.islandConfig?.idlePillEnabled !== undefined ? Boolean(p.islandConfig.idlePillEnabled) : true,
+      brainrotNudge: p.islandConfig?.brainrotNudge !== undefined ? Boolean(p.islandConfig.brainrotNudge) : true,
+      liveUpdateEnabled: p.islandConfig?.liveUpdateEnabled !== undefined ? Boolean(p.islandConfig.liveUpdateEnabled) : true,
+    },
+    alarms: {
+      workStopEnabled: p.alarms?.workStopEnabled !== undefined ? Boolean(p.alarms.workStopEnabled) : true,
+      bedtimeEnabled: p.alarms?.bedtimeEnabled !== undefined ? Boolean(p.alarms.bedtimeEnabled) : true,
+      morningEnabled: p.alarms?.morningEnabled !== undefined ? Boolean(p.alarms.morningEnabled) : true,
+    },
+    sync: {
+      serverUrl: String(p.sync?.serverUrl || '').trim().replace(/\/+$/, '').slice(0, 240),
+      syncKey: String(p.sync?.syncKey || '').trim().slice(0, 120),
+      deviceName: String(p.sync?.deviceName || 'Stead Device').trim().slice(0, 64) || 'Stead Device',
+      lastSyncedAt: p.sync?.lastSyncedAt ? String(p.sync.lastSyncedAt) : null,
+    },
   };
 
   const history = {};
@@ -450,6 +517,25 @@ function sanitizeState(raw) {
       }))
     : [];
 
+  const rawUsage = raw.androidUsage || {};
+  const androidUsage = {
+    granted: Boolean(rawUsage.granted),
+    updatedAt: rawUsage.updatedAt ? String(rawUsage.updatedAt) : null,
+    todayScreenMins: clamp(Math.round(Number(rawUsage.todayScreenMins) || 0), 0, 1440),
+    yesterdayScreenMins: clamp(Math.round(Number(rawUsage.yesterdayScreenMins) || 0), 0, 1440),
+    todayBrainrotMins: clamp(Math.round(Number(rawUsage.todayBrainrotMins) || 0), 0, 1440),
+    yesterdayBrainrotMins: clamp(Math.round(Number(rawUsage.yesterdayBrainrotMins) || 0), 0, 1440),
+    pickupsToday: clamp(Math.round(Number(rawUsage.pickupsToday) || 0), 0, 2000),
+    topApps: Array.isArray(rawUsage.topApps)
+      ? rawUsage.topApps.slice(0, 20).map((a) => ({
+          packageName: String(a?.packageName || '').slice(0, 120),
+          label: String(a?.label || 'App').slice(0, 64),
+          mins: clamp(Math.round(Number(a?.mins) || 0), 0, 1440),
+          isBrainrot: Boolean(a?.isBrainrot),
+        }))
+      : [],
+  };
+
   return {
     version: SCHEMA_VERSION,
     meta: {
@@ -462,30 +548,42 @@ function sanitizeState(raw) {
     skills,
     notes,
     sessions,
+    androidUsage,
   };
 }
+
+let dbSaveTimer = null;
 
 function loadState() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       const seeded = buildSampleState();
-      saveState(seeded);
+      saveState(seeded, false);
       return seeded;
     }
     return sanitizeState(JSON.parse(raw));
   } catch {
     const seeded = buildSampleState();
-    saveState(seeded);
+    saveState(seeded, false);
     return seeded;
   }
 }
 
-function saveState(next) {
+function saveState(next, syncSqlite = true) {
+  let serialized = '';
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    serialized = JSON.stringify(next);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
     // Gracefully continue in-memory if storage quota is restricted
+  }
+  if (syncSqlite && bridge.isAndroid() && serialized) {
+    if (dbSaveTimer) window.clearTimeout(dbSaveTimer);
+    dbSaveTimer = window.setTimeout(() => {
+      dbSaveTimer = null;
+      bridge.dbSaveState(serialized);
+    }, 350);
   }
 }
 
@@ -1048,6 +1146,198 @@ export const store = {
       return { ok: true };
     } catch {
       return { ok: false, error: 'Could not read that JSON backup file.' };
+    }
+  },
+
+  updateIslandConfig(patch = {}) {
+    const merged = { ...(state.profile.islandConfig || defaultIslandConfig()), ...patch };
+    state.profile.islandConfig = sanitizeState({ ...state, profile: { ...state.profile, islandConfig: merged } }).profile.islandConfig;
+    emit('islandConfig');
+    return state.profile.islandConfig;
+  },
+
+  updateAlarms(patch = {}) {
+    const merged = { ...(state.profile.alarms || defaultAlarms()), ...patch };
+    state.profile.alarms = sanitizeState({ ...state, profile: { ...state.profile, alarms: merged } }).profile.alarms;
+    emit('alarms');
+    return state.profile.alarms;
+  },
+
+  updateSyncConfig(patch = {}) {
+    const merged = { ...(state.profile.sync || defaultSync()), ...patch };
+    state.profile.sync = sanitizeState({ ...state, profile: { ...state.profile, sync: merged } }).profile.sync;
+    emit('sync');
+    return state.profile.sync;
+  },
+
+  getAlarmPayload() {
+    const p = state.profile;
+    const alarms = p.alarms || defaultAlarms();
+    const [bedH, bedM] = String(p.bedtime || '22:45').split(':').map(Number);
+    // Bedtime wind-down fires 30 minutes before target bedtime
+    let windMin = ((bedH || 22) * 60 + (bedM || 45) - 30 + 1440) % 1440;
+    const [wakeH, wakeM] = String(p.wakeTime || '06:45').split(':').map(Number);
+    return {
+      workStopEnabled: Boolean(alarms.workStopEnabled),
+      workStopHour: clamp(Math.floor(Number(p.workStopHour) || 18), 0, 23),
+      workStopMinute: 0,
+      bedtimeEnabled: Boolean(alarms.bedtimeEnabled),
+      bedtimeHour: Math.floor(windMin / 60),
+      bedtimeMinute: windMin % 60,
+      morningEnabled: Boolean(alarms.morningEnabled),
+      morningHour: clamp(wakeH || 6, 0, 23),
+      morningMinute: clamp(wakeM || 45, 0, 59),
+    };
+  },
+
+  setAndroidUsage(snap) {
+    if (!snap || typeof snap !== 'object') return state.androidUsage;
+    const clean = sanitizeState({ ...state, androidUsage: snap }).androidUsage;
+    state.androidUsage = clean;
+    if (clean.granted) {
+      if (clean.todayScreenMins > 0) {
+        this.ensureDay(getTodayKey()).phoneScreenMins = clean.todayScreenMins;
+      }
+      if (clean.yesterdayScreenMins > 0) {
+        this.ensureDay(getYesterdayKey()).phoneScreenMins = clean.yesterdayScreenMins;
+      }
+    }
+    emit('usage');
+    return clean;
+  },
+
+  getUsageStats() {
+    return state.androidUsage || defaultAndroidUsage();
+  },
+
+  hydrateFromNative() {
+    if (!bridge.isAndroid()) return false;
+    try {
+      const raw = bridge.dbLoadState();
+      if (!raw) {
+        bridge.dbSaveState(JSON.stringify(state));
+        return false;
+      }
+      const nativeState = sanitizeState(JSON.parse(raw));
+      const localTs = Date.parse(state.meta?.updatedAt || '') || 0;
+      const nativeTs = Date.parse(nativeState.meta?.updatedAt || '') || 0;
+      if (nativeTs > localTs) {
+        // Keep local non-empty syncKey if SQLite backup omitted it
+        const localKey = state.profile?.sync?.syncKey || '';
+        state = nativeState;
+        if (!state.profile.sync.syncKey && localKey) state.profile.sync.syncKey = localKey;
+        saveState(state, false);
+        listeners.forEach((fn) => {
+          try { fn(state, 'hydrate'); } catch { /* ignore */ }
+        });
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  },
+
+  async pairSyncServer(serverUrl, deviceName = 'Stead Device', existingKey = '') {
+    const base = String(serverUrl || '').trim().replace(/\/+$/, '');
+    if (!/^https?:\/\/.+/i.test(base)) {
+      return { ok: false, error: 'Enter a valid http:// or https:// server address.' };
+    }
+    try {
+      const res = await fetch(`${base}/api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceName: String(deviceName || 'Stead Device').slice(0, 64),
+          existingKey: String(existingKey || '').trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.syncKey) {
+        return { ok: false, error: data.error || `Pairing failed (${res.status}).` };
+      }
+      this.updateSyncConfig({
+        serverUrl: base,
+        syncKey: data.syncKey,
+        deviceName: String(deviceName || 'Stead Device').slice(0, 64),
+      });
+      return { ok: true, syncKey: data.syncKey, pairCode: data.pairCode || '', deviceCount: data.deviceCount || 1 };
+    } catch (err) {
+      return { ok: false, error: `Could not reach sync server (${err?.message || 'network error'}).` };
+    }
+  },
+
+  async syncNow(mode = 'both') {
+    const syncCfg = state.profile.sync || defaultSync();
+    const base = String(syncCfg.serverUrl || '').trim().replace(/\/+$/, '');
+    const key = String(syncCfg.syncKey || '').trim();
+    if (!base || !key) {
+      return { ok: false, error: 'Pair with a sync server first.' };
+    }
+    try {
+      const headers = { 'Content-Type': 'application/json', 'X-Stead-Key': key };
+      let pulled = false;
+      let pushed = false;
+
+      if (mode === 'both' || mode === 'pull') {
+        const getRes = await fetch(`${base}/api/state`, { method: 'GET', headers });
+        const getData = await getRes.json().catch(() => ({}));
+        if (!getRes.ok) {
+          return { ok: false, error: getData.error || `Sync pull failed (${getRes.status}).` };
+        }
+        const remoteState = getData.state;
+        const remoteTs = Date.parse(remoteState?.meta?.updatedAt || getData.updatedAt || '') || 0;
+        const localTs = Date.parse(state.meta?.updatedAt || '') || 0;
+        if (remoteState && (mode === 'pull' || remoteTs > localTs)) {
+          const next = sanitizeState(remoteState);
+          next.profile.sync = { ...state.profile.sync, lastSyncedAt: new Date().toISOString() };
+          state = next;
+          pulled = true;
+          emit('sync');
+        }
+      }
+
+      if ((mode === 'both' || mode === 'push') && !pulled) {
+        const clone = JSON.parse(JSON.stringify(state));
+        if (clone.profile?.sync) clone.profile.sync.syncKey = '';
+        const putRes = await fetch(`${base}/api/state`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ state: clone }),
+        });
+        const putData = await putRes.json().catch(() => ({}));
+        if (!putRes.ok || !putData.ok) {
+          return { ok: false, error: putData.error || `Sync push failed (${putRes.status}).` };
+        }
+        pushed = true;
+        this.updateSyncConfig({ lastSyncedAt: putData.updatedAt || new Date().toISOString() });
+      }
+
+      // Upload real usage snapshot opportunistically
+      if (state.androidUsage?.granted) {
+        this.uploadUsageSnapshot().catch(() => {});
+      }
+
+      return { ok: true, pulled, pushed, lastSyncedAt: state.profile.sync.lastSyncedAt };
+    } catch (err) {
+      return { ok: false, error: `Sync failed (${err?.message || 'network error'}).` };
+    }
+  },
+
+  async uploadUsageSnapshot() {
+    const syncCfg = state.profile.sync || defaultSync();
+    const base = String(syncCfg.serverUrl || '').trim().replace(/\/+$/, '');
+    const key = String(syncCfg.syncKey || '').trim();
+    if (!base || !key || !state.androidUsage?.granted) return { ok: false };
+    try {
+      const res = await fetch(`${base}/api/usage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Stead-Key': key },
+        body: JSON.stringify({ ...state.androidUsage, dateKey: getTodayKey() }),
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
     }
   },
 

@@ -1,20 +1,16 @@
 package app.stead.living;
 
-import android.app.AppOpsManager;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.Process;
-import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 
 import org.json.JSONObject;
 
 /**
  * Exposed to JS as `window.SteadAndroidBridge`.
- * Matches @web-core's bridge.js contract verbatim (#7). Never throws uncaught exceptions into JS.
+ * Implements the full v2.0.0 contract (#28) verbatim. Never throws uncaught exceptions into JS.
  */
 public final class SteadJsBridge {
 
@@ -28,7 +24,7 @@ public final class SteadJsBridge {
     public void syncIsland(String payloadJson) {
         try {
             activity.runOnUiThread(() -> activity.handleSyncIsland(payloadJson));
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -36,7 +32,7 @@ public final class SteadJsBridge {
     public void setOverlayEnabled(boolean enabled) {
         try {
             activity.runOnUiThread(() -> activity.handleSetOverlayEnabled(enabled));
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -45,7 +41,7 @@ public final class SteadJsBridge {
         try {
             String resolved = "evening".equals(theme) ? "evening" : "day";
             activity.runOnUiThread(() -> activity.applySystemBarTheme(resolved));
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -53,15 +49,63 @@ public final class SteadJsBridge {
     public void triggerHaptic(String type) {
         try {
             activity.runOnUiThread(() -> activity.performHaptic(type));
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
     @JavascriptInterface
     public void openUsageSettings() {
         try {
-            activity.runOnUiThread(activity::openUsageAccessSettings);
-        } catch (Exception ignored) {
+            activity.runOnUiThread(() -> PermissionsHelper.openUsageSettings(activity));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void openOverlaySettings() {
+        try {
+            activity.runOnUiThread(() -> PermissionsHelper.openOverlaySettings(activity));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void openLiveUpdateSettings() {
+        try {
+            activity.runOnUiThread(() -> PermissionsHelper.openLiveUpdateSettings(activity));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void openBatteryOptimizationSettings() {
+        try {
+            activity.runOnUiThread(() -> PermissionsHelper.openBatteryOptimizationSettings(activity));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void openAutostartSettings() {
+        try {
+            activity.runOnUiThread(() -> PermissionsHelper.openAutostartSettings(activity));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void openExactAlarmSettings() {
+        try {
+            activity.runOnUiThread(() -> PermissionsHelper.openExactAlarmSettings(activity));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void openAppInfoSettings() {
+        try {
+            activity.runOnUiThread(() -> PermissionsHelper.openAppInfoSettings(activity));
+        } catch (Throwable ignored) {
         }
     }
 
@@ -69,7 +113,7 @@ public final class SteadJsBridge {
     public void requestAndroidPermissions() {
         try {
             activity.runOnUiThread(activity::requestRuntimePermissions);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -77,65 +121,154 @@ public final class SteadJsBridge {
     public String getAndroidInfo() {
         try {
             return buildAndroidInfoJson(activity);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "{\"isAndroid\":true,\"apiLevel\":" + Build.VERSION.SDK_INT + "}";
+        }
+    }
+
+    @JavascriptInterface
+    public boolean dbSaveState(String json) {
+        try {
+            if (json == null || json.length() > 5_000_000) return false;
+            boolean ok = SteadDatabase.getInstance(activity).put(SteadDatabase.KEY_APP_STATE, json);
+            if (ok) SteadWidgetProvider.refreshAll(activity);
+            return ok;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public String dbLoadState() {
+        try {
+            String raw = SteadDatabase.getInstance(activity).get(SteadDatabase.KEY_APP_STATE, "");
+            return raw == null ? "" : raw;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    @JavascriptInterface
+    public String getUsageStats() {
+        try {
+            return UsageStatsHelper.queryUsageSnapshotJson(activity);
+        } catch (Throwable ignored) {
+            return "{\"granted\":false,\"topApps\":[]}";
+        }
+    }
+
+    @JavascriptInterface
+    public void setIslandConfig(String configJson) {
+        try {
+            activity.runOnUiThread(() -> activity.handleSetIslandConfig(configJson));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void showAlignmentGuide(int durationMs) {
+        try {
+            activity.runOnUiThread(() -> activity.handleShowAlignmentGuide(durationMs));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public String testLiveUpdate() {
+        try {
+            return AtomicIslandService.postTestLiveUpdate(activity);
+        } catch (Throwable ignored) {
+            return "{\"ok\":false,\"promoted\":false,\"hasPromotableCharacteristics\":false,\"message\":\"Test failed.\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public void syncAlarms(String alarmsJson) {
+        try {
+            AlarmScheduler.saveAndSchedule(activity, alarmsJson);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void refreshWidget() {
+        try {
+            SteadWidgetProvider.refreshAll(activity);
+        } catch (Throwable ignored) {
         }
     }
 
     public static String buildAndroidInfoJson(Context context) {
         JSONObject obj = new JSONObject();
         try {
-            String versionName = "1.0.0";
+            String versionName = "2.0.0";
+            long versionCode = 3L;
             try {
                 PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-                if (pi != null && pi.versionName != null) versionName = pi.versionName;
+                if (pi != null) {
+                    if (pi.versionName != null) versionName = pi.versionName;
+                    versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                            ? Api28PkgHelper.longVersionCode(pi)
+                            : legacyVersionCode(pi);
+                }
             } catch (PackageManager.NameNotFoundException ignored) {
             }
 
-            boolean overlayGranted = Settings.canDrawOverlays(context);
-            boolean notificationsGranted = true;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                notificationsGranted = context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                        == PackageManager.PERMISSION_GRANTED;
-            }
-            boolean promotedSupported = AtomicIslandService.canPostPromoted(context);
-            boolean usageGranted = isUsageStatsGranted(context);
-            boolean activityGranted = StepTracker.hasPermission(context);
+            boolean overlayGranted = PermissionsHelper.isOverlayGranted(context);
+            boolean notificationsGranted = PermissionsHelper.isNotificationsGranted(context);
+            boolean promotedGranted = PermissionsHelper.isPromotedNotificationsGranted(context);
+            boolean usageGranted = PermissionsHelper.isUsageStatsGranted(context);
+            boolean batteryIgnored = PermissionsHelper.isBatteryOptimizationIgnored(context);
+            boolean exactAlarmGranted = PermissionsHelper.isExactAlarmGranted(context);
+            boolean activityGranted = PermissionsHelper.isActivityRecognitionGranted(context);
             boolean stepsSupported = StepTracker.isSensorAvailable(context);
             boolean overlayEnabled = AtomicIslandService.isOverlayPrefEnabled(context) && overlayGranted;
+            boolean sqliteReady = SteadDatabase.getInstance(context).isReady();
+
+            IslandState.CutoutMetrics cm = IslandState.CutoutMetrics.fromJson(
+                    SteadDatabase.getInstance(context).get(SteadDatabase.KEY_CUTOUT_METRICS, "")
+            );
 
             obj.put("isAndroid", true);
+            obj.put("isVivo", PermissionsHelper.isVivo());
             obj.put("apiLevel", Build.VERSION.SDK_INT);
             obj.put("androidVersion", Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE);
             obj.put("deviceManufacturer", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
             obj.put("deviceModel", Build.MODEL == null ? "" : Build.MODEL);
             obj.put("appVersion", versionName);
+            obj.put("versionCode", versionCode);
             obj.put("overlayGranted", overlayGranted);
             obj.put("notificationsGranted", notificationsGranted);
-            obj.put("promotedNotificationsSupported", promotedSupported);
+            obj.put("promotedNotificationsSupported", promotedGranted);
+            obj.put("promotedNotificationsGranted", promotedGranted);
             obj.put("usageStatsGranted", usageGranted);
+            obj.put("batteryOptimizationIgnored", batteryIgnored);
+            obj.put("exactAlarmGranted", exactAlarmGranted);
             obj.put("activityRecognitionGranted", activityGranted);
             obj.put("stepsSupported", stepsSupported);
             obj.put("overlayEnabled", overlayEnabled);
+            obj.put("hasDisplayCutout", cm.hasCutout);
+            obj.put("cutoutCenterX", cm.centerX);
+            obj.put("cutoutTopPx", cm.topPx);
+            obj.put("cutoutBottomPx", cm.bottomPx);
+            obj.put("cutoutWidthPx", cm.widthPx);
+            obj.put("cutoutHeightPx", cm.heightPx);
+            obj.put("hasPromotableCharacteristics", AtomicIslandService.isLastPromotableCharacteristics());
+            obj.put("serviceRunning", AtomicIslandService.isServiceRunning());
+            obj.put("sqliteReady", sqliteReady);
         } catch (Throwable ignored) {
         }
         return obj.toString();
     }
 
     @SuppressWarnings("deprecation")
-    public static boolean isUsageStatsGranted(Context context) {
-        try {
-            AppOpsManager appOps = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
-            if (appOps == null) return false;
-            int mode;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                mode = appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.getPackageName());
-            } else {
-                mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.getPackageName());
-            }
-            return mode == AppOpsManager.MODE_ALLOWED;
-        } catch (Throwable ignored) {
-            return false;
+    private static long legacyVersionCode(PackageInfo pi) {
+        return pi.versionCode;
+    }
+
+    private static final class Api28PkgHelper {
+        static long longVersionCode(PackageInfo pi) {
+            return pi.getLongVersionCode();
         }
     }
 }

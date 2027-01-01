@@ -367,10 +367,33 @@ function startWorkCutoffWatcher() {
   window.setInterval(check, 60000);
 }
 
+function syncNativeStateOnResume() {
+  if (!bridge.isAndroid()) return;
+  try {
+    const info = bridge.getAndroidInfo();
+    if (info.isAndroid && info.usageStatsGranted) {
+      const usage = bridge.getUsageStats();
+      if (usage && usage.granted) {
+        store.setAndroidUsage(usage);
+      }
+    }
+    bridge.setIslandConfig(island.getConfig());
+    bridge.syncAlarms(store.getAlarmPayload());
+    bridge.refreshWidget();
+  } catch (err) {
+    console.warn('[Stead] native resume sync warning:', err);
+  }
+}
+
 function init() {
   viewRootEl = document.getElementById('view-root');
   toastRegionEl = document.getElementById('toast-region');
   setupModal();
+
+  // Hydrate newer state from SQLite on Android before binding theme/views
+  if (bridge.isAndroid()) {
+    store.hydrateFromNative();
+  }
 
   // Sync audio preferences from store
   const profile = store.getState().profile;
@@ -378,13 +401,30 @@ function init() {
   audio.setVolume(profile.soundVolume ?? 0.45);
   applyTheme(profile.theme, false);
 
-  // Keep audio/theme synced with store updates
+  // Keep audio/theme/alarms/widget synced with store updates
   store.subscribe((state, reason) => {
-    if (reason === 'profile' || reason === 'reset' || reason === 'import') {
+    if (reason === 'profile' || reason === 'reset' || reason === 'import' || reason === 'alarms') {
       audio.setEnabled(state.profile.soundEnabled !== false);
       audio.setVolume(state.profile.soundVolume ?? 0.45);
       updateThemeIconsAndButtons(state.profile.theme, resolveTheme(state.profile.theme));
+      bridge.syncAlarms(store.getAlarmPayload());
     }
+    if (reason === 'session' || reason === 'day' || reason === 'today' || reason === 'reset' || reason === 'import' || reason === 'usage') {
+      bridge.refreshWidget();
+    }
+  });
+
+  // Inbound real Android UsageStats updates
+  bridge.onUsageStats((snap) => {
+    if (snap && snap.granted) {
+      store.setAndroidUsage(snap);
+    }
+  });
+
+  // Inbound Brainrot Nudge notification while Detox / Phone-Away Study is active
+  bridge.onBrainrotNudge((_pkg, label) => {
+    island.pulseToast(`Paused for ${label}`, 'Take a breath — return to Stead when ready.', 'detox');
+    audio.playChime('soft');
   });
 
   // Mount persistent OriginOS 6 Atomic Island
@@ -393,13 +433,23 @@ function init() {
     document.getElementById('island-scrim'),
   );
 
+  // Push config, alarms & pull initial Android UsageStats
+  syncNativeStateOnResume();
+
+  // Refresh permissions & real UsageStats whenever user returns to app
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      syncNativeStateOnResume();
+    }
+  });
+
   // Remove temporary pending preview flag if set in head script
   delete document.documentElement.dataset.previewPending;
 
   bindGlobalControls();
   startWorkCutoffWatcher();
 
-  // Initial route
+  // Initial route (skip programmatic h1 focus box on first paint)
   const initialHash = window.location.hash.replace(/^#/, '');
   const initialView = VIEW_IDS.includes(initialHash) ? initialHash : 'today';
   mountView(initialView, !initialHash, { isInitial: true });

@@ -345,7 +345,7 @@ export function render(container, ctx) {
 
         <div class="grid grid-2">
           <div class="field">
-            <span class="field-label">${ICONS.sound} Ambient soundscape</span>
+            <span class="field-label"><span class="field-label-text">${ICONS.sound}<span>Ambient soundscape</span></span></span>
             <div class="chip-group" role="group" aria-label="Ambient sound">
               ${SOUND_OPTIONS.map(
                 (s) => `<button type="button" class="chip" data-sound="${s.id}" aria-pressed="${selectedSound === s.id}">${s.label}</button>`

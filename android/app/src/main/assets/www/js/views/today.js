@@ -197,7 +197,12 @@ export function render(container, ctx) {
         label: 'Phone-Free',
         value: esc(Number(d.today.phoneFreeHrs).toFixed(1)),
         unit: 'hrs',
-        subText: `${esc(d.today.brainrotUrgesSurfed)} urges surfed today`,
+        subText: (() => {
+          const u = store.getUsageStats ? store.getUsageStats() : { granted: false };
+          return u.granted
+            ? `Real screen: ${u.todayScreenMins}m · Brainrot: ${u.todayBrainrotMins}m`
+            : `${esc(d.today.brainrotUrgesSurfed)} urges surfed today`;
+        })(),
         delta: d.deltas.screenFree,
         series: d.series.phoneFree,
         colorVar: charts.renderSparkline(d.series.phoneFree, 'var(--color-detox)', { unit: 'h', label: '7-day phone-free trend' }),
@@ -218,7 +223,32 @@ export function render(container, ctx) {
 
     const compoundingSvg = charts.renderCompoundingCurve(store.getCompoundingCurve(30), { height: 220 });
 
+    const permHealth = bridge.isAndroid() && bridge.getPermissionHealth ? bridge.getPermissionHealth() : null;
+    const androidSetupBanner = permHealth && permHealth.criticalMissing > 0
+      ? `<aside class="setup-banner" data-tone="warm" aria-label="Android setup needed">
+          <div class="setup-banner-main">
+            <span class="icon-badge" data-pillar="warm">${ICONS.clock}</span>
+            <div class="setup-banner-copy">
+              <div class="setup-banner-title">Finish Android 16 Setup · ${permHealth.score}/${permHealth.total} ready</div>
+              <div class="setup-banner-sub">${permHealth.criticalMissing} essential permission${permHealth.criticalMissing === 1 ? '' : 's'} needed to keep your Atomic Island alive around the camera cutout &amp; on the home screen.</div>
+            </div>
+          </div>
+          <div class="setup-banner-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-pillar="warm" data-goto-rhythm>Open Setup Hub</button>
+          </div>
+        </aside>`
+      : '';
+
+    const liveUsage = store.getUsageStats ? store.getUsageStats() : { granted: false };
+    const realUsageChip = liveUsage.granted
+      ? `<div class="cluster">
+          <span class="badge" data-pillar="move">Real screen today: ${liveUsage.todayScreenMins}m</span>
+          <span class="badge" data-pillar="detox">Brainrot: ${liveUsage.todayBrainrotMins}m · ${liveUsage.pickupsToday} pickups</span>
+        </div>`
+      : '';
+
     container.innerHTML = `<div class="view-stack view-enter">
+      ${androidSetupBanner}
       <!-- Editorial Hero Banner -->
       <section class="hero-banner" aria-labelledby="today-heading">
         <div class="hero-media">
@@ -243,6 +273,7 @@ export function render(container, ctx) {
             </div>
             <div class="hero-cutoff-time" data-cutoff-time>${esc(formatCutoffBadge(d.cutoff))}</div>
           </div>
+          ${realUsageChip}
           ${sampleNotice}
         </div>
       </section>
@@ -265,7 +296,7 @@ export function render(container, ctx) {
             <span class="icon-badge">${ICONS.study}</span>
             <span class="launch-btn-text">
               <span class="launch-btn-title">Deep Study</span>
-              <span class="launch-btn-sub">${esc(firstSkill ? firstSkill.name.slice(0, 22) : '25m focus session')}</span>
+              <span class="launch-btn-sub">${esc(firstSkill ? firstSkill.name : '25m focus session')}</span>
             </span>
           </button>
           <button type="button" class="launch-btn" data-pillar="sleep" data-launch="sleep">
@@ -564,7 +595,9 @@ export function render(container, ctx) {
     }
 
     container.querySelector('[data-goto-detox]')?.addEventListener('click', () => ctx.navigate('detox'));
-    container.querySelector('[data-goto-rhythm]')?.addEventListener('click', () => ctx.navigate('rhythm'));
+    container.querySelectorAll('[data-goto-rhythm]').forEach((btn) => {
+      btn.addEventListener('click', () => ctx.navigate('rhythm'));
+    });
     container.querySelector('[data-quick-surf]')?.addEventListener('click', () => {
       island.startActivity('detox', { label: '90s Urge Shield', targetSec: 90 });
       island.expand('detox');
@@ -587,8 +620,21 @@ export function render(container, ctx) {
     }
   });
 
+  const unsubPerm = bridge.onPermissionState ? bridge.onPermissionState(() => {
+    const active = document.activeElement;
+    if (active && active.id === 'today-real-win-input') return;
+    paintFull();
+  }) : null;
+  const unsubUsage = bridge.onUsageStats ? bridge.onUsageStats(() => {
+    const active = document.activeElement;
+    if (active && active.id === 'today-real-win-input') return;
+    paintFull();
+  }) : null;
+
   return () => {
     if (cutoffTimer) window.clearInterval(cutoffTimer);
     if (unsubStore) unsubStore();
+    if (unsubPerm) unsubPerm();
+    if (unsubUsage) unsubUsage();
   };
 }

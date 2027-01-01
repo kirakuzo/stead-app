@@ -1,5 +1,6 @@
 /**
- * Stead — Bidirectional Android 16 JS Bridge (`window.SteadAndroidBridge` <-> `window.SteadNative`).
+ * Stead v2.0.0 — Bidirectional Android 16 + Vivo OriginOS 6 JS Bridge
+ * (`window.SteadAndroidBridge` <-> `window.SteadNative`).
  * Safely degrades to no-ops inside desktop/mobile web browsers.
  */
 
@@ -7,10 +8,14 @@ const actionListeners = new Set();
 const stepListeners = new Set();
 const insetListeners = new Set();
 const permissionListeners = new Set();
+const usageListeners = new Set();
+const brainrotListeners = new Set();
+const islandStateListeners = new Set();
 const backHandlers = new Set();
 
 let lastInsets = { topPx: 0, bottomPx: 0 };
 let cachedAndroidInfo = null;
+let cachedUsageStats = null;
 
 function getNativeBridge() {
   if (typeof window !== 'undefined' && window.SteadAndroidBridge) {
@@ -26,14 +31,41 @@ function defaultWebInfo() {
     androidVersion: '',
     deviceManufacturer: '',
     deviceModel: '',
-    appVersion: 'web-1.0.0',
+    isVivo: false,
+    appVersion: 'web-2.0.0',
+    versionCode: 0,
     overlayGranted: false,
     notificationsGranted: false,
     promotedNotificationsSupported: false,
+    promotedNotificationsGranted: false,
     usageStatsGranted: false,
     activityRecognitionGranted: false,
+    batteryOptimizationIgnored: false,
+    exactAlarmGranted: false,
     stepsSupported: false,
     overlayEnabled: false,
+    cutoutCenterX: 0,
+    cutoutTopPx: 0,
+    cutoutBottomPx: 0,
+    cutoutWidthPx: 0,
+    cutoutHeightPx: 0,
+    hasDisplayCutout: false,
+    hasPromotableCharacteristics: false,
+    serviceRunning: false,
+    sqliteReady: false,
+  };
+}
+
+function defaultUsageStats() {
+  return {
+    granted: false,
+    updatedAt: null,
+    todayScreenMins: 0,
+    yesterdayScreenMins: 0,
+    todayBrainrotMins: 0,
+    yesterdayBrainrotMins: 0,
+    pickupsToday: 0,
+    topApps: [],
   };
 }
 
@@ -50,20 +82,57 @@ function parseJsonSafe(raw) {
 function normalizeAndroidInfo(raw) {
   const parsed = parseJsonSafe(raw);
   if (!parsed) return { ...defaultWebInfo(), isAndroid: isAndroid() };
+  const mfg = String(parsed.deviceManufacturer || '');
   return {
     isAndroid: true,
     apiLevel: Number(parsed.apiLevel) || 0,
     androidVersion: String(parsed.androidVersion || ''),
-    deviceManufacturer: String(parsed.deviceManufacturer || ''),
+    deviceManufacturer: mfg,
     deviceModel: String(parsed.deviceModel || ''),
-    appVersion: String(parsed.appVersion || '1.0.0'),
+    isVivo: Boolean(parsed.isVivo ?? /vivo|iqoo/i.test(mfg)),
+    appVersion: String(parsed.appVersion || '2.0.0'),
+    versionCode: Number(parsed.versionCode) || 0,
     overlayGranted: Boolean(parsed.overlayGranted),
     notificationsGranted: Boolean(parsed.notificationsGranted),
     promotedNotificationsSupported: Boolean(parsed.promotedNotificationsSupported),
+    promotedNotificationsGranted: Boolean(parsed.promotedNotificationsGranted),
     usageStatsGranted: Boolean(parsed.usageStatsGranted),
     activityRecognitionGranted: Boolean(parsed.activityRecognitionGranted),
+    batteryOptimizationIgnored: Boolean(parsed.batteryOptimizationIgnored),
+    exactAlarmGranted: Boolean(parsed.exactAlarmGranted),
     stepsSupported: Boolean(parsed.stepsSupported),
     overlayEnabled: Boolean(parsed.overlayEnabled),
+    cutoutCenterX: Number(parsed.cutoutCenterX) || 0,
+    cutoutTopPx: Number(parsed.cutoutTopPx) || 0,
+    cutoutBottomPx: Number(parsed.cutoutBottomPx) || 0,
+    cutoutWidthPx: Number(parsed.cutoutWidthPx) || 0,
+    cutoutHeightPx: Number(parsed.cutoutHeightPx) || 0,
+    hasDisplayCutout: Boolean(parsed.hasDisplayCutout),
+    hasPromotableCharacteristics: Boolean(parsed.hasPromotableCharacteristics),
+    serviceRunning: Boolean(parsed.serviceRunning),
+    sqliteReady: Boolean(parsed.sqliteReady),
+  };
+}
+
+function normalizeUsageStats(raw) {
+  const parsed = parseJsonSafe(raw);
+  if (!parsed) return defaultUsageStats();
+  return {
+    granted: Boolean(parsed.granted),
+    updatedAt: parsed.updatedAt || Date.now(),
+    todayScreenMins: Math.max(0, Math.round(Number(parsed.todayScreenMins) || 0)),
+    yesterdayScreenMins: Math.max(0, Math.round(Number(parsed.yesterdayScreenMins) || 0)),
+    todayBrainrotMins: Math.max(0, Math.round(Number(parsed.todayBrainrotMins) || 0)),
+    yesterdayBrainrotMins: Math.max(0, Math.round(Number(parsed.yesterdayBrainrotMins) || 0)),
+    pickupsToday: Math.max(0, Math.round(Number(parsed.pickupsToday) || 0)),
+    topApps: Array.isArray(parsed.topApps)
+      ? parsed.topApps.slice(0, 20).map((a) => ({
+          packageName: String(a?.packageName || '').slice(0, 120),
+          label: String(a?.label || 'App').slice(0, 64),
+          mins: Math.max(0, Math.round(Number(a?.mins) || 0)),
+          isBrainrot: Boolean(a?.isBrainrot),
+        }))
+      : [],
   };
 }
 
@@ -71,9 +140,21 @@ export function isAndroid() {
   return Boolean(getNativeBridge());
 }
 
+function callVoid(methodName, ...args) {
+  const native = getNativeBridge();
+  if (!native || typeof native[methodName] !== 'function') return false;
+  try {
+    native[methodName](...args);
+    return true;
+  } catch (err) {
+    console.warn(`[Stead bridge] ${methodName} failed:`, err);
+    return false;
+  }
+}
+
 /**
- * Install inbound callbacks on `window.SteadNative` so Kotlin WebView can push
- * Live Update notification actions, hardware step updates, cutout insets, and permissions.
+ * Install inbound callbacks on `window.SteadNative` so Android pushes Live Update
+ * actions, steps, cutouts, permissions, real UsageStats, brainrot nudges & widget launches.
  */
 function installInboundCallbacks() {
   if (typeof window === 'undefined') return;
@@ -83,11 +164,7 @@ function installInboundCallbacks() {
       const safeType = String(type || 'system');
       const safeAction = String(action || '');
       actionListeners.forEach((fn) => {
-        try {
-          fn(safeType, safeAction);
-        } catch (err) {
-          console.error('[Stead bridge] onAction listener error:', err);
-        }
+        try { fn(safeType, safeAction); } catch (err) { console.error('[Stead bridge] onAction:', err); }
       });
     },
 
@@ -95,27 +172,19 @@ function installInboundCallbacks() {
       const safeSteps = Math.max(0, Math.round(Number(steps) || 0));
       const safeKm = Math.max(0, Number(distanceKm) || 0);
       stepListeners.forEach((fn) => {
-        try {
-          fn(safeSteps, safeKm);
-        } catch (err) {
-          console.error('[Stead bridge] onStepUpdate listener error:', err);
-        }
+        try { fn(safeSteps, safeKm); } catch (err) { console.error('[Stead bridge] onStepUpdate:', err); }
       });
     },
 
     onInsets(topPx, bottomPx) {
-      const top = Math.max(0, Math.min(200, Math.round(Number(topPx) || 0)));
-      const bottom = Math.max(0, Math.min(200, Math.round(Number(bottomPx) || 0)));
+      const top = Math.max(0, Math.min(220, Math.round(Number(topPx) || 0)));
+      const bottom = Math.max(0, Math.min(220, Math.round(Number(bottomPx) || 0)));
       lastInsets = { topPx: top, bottomPx: bottom };
       document.documentElement.style.setProperty('--android-inset-top', `${top}px`);
       document.documentElement.style.setProperty('--android-inset-bottom', `${bottom}px`);
       document.documentElement.dataset.androidInsets = top > 0 || bottom > 0 ? 'true' : 'false';
       insetListeners.forEach((fn) => {
-        try {
-          fn(lastInsets);
-        } catch (err) {
-          console.error('[Stead bridge] onInsets listener error:', err);
-        }
+        try { fn(lastInsets); } catch (err) { console.error('[Stead bridge] onInsets:', err); }
       });
     },
 
@@ -123,18 +192,34 @@ function installInboundCallbacks() {
       const info = normalizeAndroidInfo(json);
       cachedAndroidInfo = info;
       permissionListeners.forEach((fn) => {
-        try {
-          fn(info);
-        } catch (err) {
-          console.error('[Stead bridge] onPermissionState listener error:', err);
-        }
+        try { fn(info); } catch (err) { console.error('[Stead bridge] onPermissionState:', err); }
       });
     },
 
-    /**
-     * Optional query called by Android back dispatcher: returns true if the web app
-     * closed an expanded island/modal or moved back internally.
-     */
+    onUsageStats(json) {
+      const snap = normalizeUsageStats(json);
+      cachedUsageStats = snap;
+      usageListeners.forEach((fn) => {
+        try { fn(snap); } catch (err) { console.error('[Stead bridge] onUsageStats:', err); }
+      });
+    },
+
+    onBrainrotNudge(packageName, label) {
+      const pkg = String(packageName || '');
+      const safeLabel = String(label || 'a distracting app');
+      brainrotListeners.forEach((fn) => {
+        try { fn(pkg, safeLabel); } catch (err) { console.error('[Stead bridge] onBrainrotNudge:', err); }
+      });
+    },
+
+    onIslandStateChange(json) {
+      const parsed = parseJsonSafe(json);
+      if (!parsed) return;
+      islandStateListeners.forEach((fn) => {
+        try { fn(parsed); } catch (err) { console.error('[Stead bridge] onIslandStateChange:', err); }
+      });
+    },
+
     handleBack() {
       for (const fn of backHandlers) {
         try {
@@ -153,95 +238,109 @@ installInboundCallbacks();
 export const bridge = {
   isAndroid,
 
-  /**
-   * Sends the live Atomic Island snapshot JSON string to Android 16 Live Updates
-   * and the OriginOS 6-style floating overlay service.
-   */
   syncIsland(payload) {
-    const native = getNativeBridge();
-    if (!native || typeof native.syncIsland !== 'function') return false;
-    try {
-      const json = typeof payload === 'string' ? payload : JSON.stringify(payload);
-      native.syncIsland(json);
-      return true;
-    } catch (err) {
-      console.warn('[Stead bridge] syncIsland failed:', err);
-      return false;
-    }
+    const json = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    return callVoid('syncIsland', json);
   },
 
   setOverlayEnabled(enabled) {
+    return callVoid('setOverlayEnabled', Boolean(enabled));
+  },
+
+  setIslandConfig(config) {
+    const json = typeof config === 'string' ? config : JSON.stringify(config);
+    return callVoid('setIslandConfig', json);
+  },
+
+  showAlignmentGuide(durationMs = 5000) {
+    return callVoid('showAlignmentGuide', Math.max(1000, Math.min(15000, Math.round(Number(durationMs) || 5000))));
+  },
+
+  testLiveUpdate() {
     const native = getNativeBridge();
-    if (!native || typeof native.setOverlayEnabled !== 'function') return false;
-    try {
-      native.setOverlayEnabled(Boolean(enabled));
-      return true;
-    } catch (err) {
-      console.warn('[Stead bridge] setOverlayEnabled failed:', err);
-      return false;
+    if (!native || typeof native.testLiveUpdate !== 'function') {
+      return { ok: false, promoted: false, hasPromotableCharacteristics: false, message: 'Live Updates run inside the Android 16 app.' };
     }
+    try {
+      const parsed = parseJsonSafe(native.testLiveUpdate());
+      return parsed || { ok: false, promoted: false, hasPromotableCharacteristics: false, message: 'No response from Live Update service.' };
+    } catch (err) {
+      return { ok: false, promoted: false, hasPromotableCharacteristics: false, message: String(err?.message || 'Test failed.') };
+    }
+  },
+
+  syncAlarms(alarmsCfg) {
+    const json = typeof alarmsCfg === 'string' ? alarmsCfg : JSON.stringify(alarmsCfg);
+    return callVoid('syncAlarms', json);
+  },
+
+  refreshWidget() {
+    return callVoid('refreshWidget');
   },
 
   setTheme(theme) {
-    const resolved = theme === 'evening' ? 'evening' : 'day';
-    const native = getNativeBridge();
-    if (!native || typeof native.setTheme !== 'function') return false;
-    try {
-      native.setTheme(resolved);
-      return true;
-    } catch (err) {
-      console.warn('[Stead bridge] setTheme failed:', err);
-      return false;
-    }
+    return callVoid('setTheme', theme === 'evening' ? 'evening' : 'day');
   },
 
-  /**
-   * Haptic cue: 'light' | 'medium' | 'success' | 'warning' | 'breathe'
-   */
   triggerHaptic(type = 'light') {
-    const native = getNativeBridge();
-    if (native && typeof native.triggerHaptic === 'function') {
-      try {
-        native.triggerHaptic(String(type));
-        return true;
-      } catch {
-        // fall through gracefully
-      }
-    }
+    if (callVoid('triggerHaptic', String(type))) return true;
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       const patterns = { light: 10, medium: 18, success: [12, 40, 18], warning: [22, 40, 22], breathe: 8 };
-      try {
-        navigator.vibrate(patterns[type] ?? 10);
-      } catch {
-        // vibration blocked before user gesture
-      }
+      try { navigator.vibrate(patterns[type] ?? 10); } catch { /* ignore */ }
     }
     return false;
   },
 
-  openUsageSettings() {
+  // SQLite local persistence (stead_local.db)
+  dbSaveState(json) {
     const native = getNativeBridge();
-    if (!native || typeof native.openUsageSettings !== 'function') return false;
+    if (!native || typeof native.dbSaveState !== 'function') return false;
     try {
-      native.openUsageSettings();
-      return true;
-    } catch (err) {
-      console.warn('[Stead bridge] openUsageSettings failed:', err);
+      const str = typeof json === 'string' ? json : JSON.stringify(json);
+      return Boolean(native.dbSaveState(str));
+    } catch {
       return false;
     }
   },
 
-  requestAndroidPermissions() {
+  dbLoadState() {
     const native = getNativeBridge();
-    if (!native || typeof native.requestAndroidPermissions !== 'function') return false;
+    if (!native || typeof native.dbLoadState !== 'function') return '';
     try {
-      native.requestAndroidPermissions();
-      return true;
-    } catch (err) {
-      console.warn('[Stead bridge] requestAndroidPermissions failed:', err);
-      return false;
+      return String(native.dbLoadState() || '');
+    } catch {
+      return '';
     }
   },
+
+  // Real Android UsageStatsManager
+  getUsageStats() {
+    const native = getNativeBridge();
+    if (!native || typeof native.getUsageStats !== 'function') {
+      return cachedUsageStats || defaultUsageStats();
+    }
+    try {
+      const snap = normalizeUsageStats(native.getUsageStats());
+      cachedUsageStats = snap;
+      return snap;
+    } catch {
+      return cachedUsageStats || defaultUsageStats();
+    }
+  },
+
+  getCachedUsageStats() {
+    return cachedUsageStats || defaultUsageStats();
+  },
+
+  // All 8 permission & OS settings intents
+  openOverlaySettings() { return callVoid('openOverlaySettings'); },
+  openUsageSettings() { return callVoid('openUsageSettings'); },
+  openLiveUpdateSettings() { return callVoid('openLiveUpdateSettings'); },
+  openBatteryOptimizationSettings() { return callVoid('openBatteryOptimizationSettings'); },
+  openAutostartSettings() { return callVoid('openAutostartSettings'); },
+  openExactAlarmSettings() { return callVoid('openExactAlarmSettings'); },
+  openAppInfoSettings() { return callVoid('openAppInfoSettings'); },
+  requestAndroidPermissions() { return callVoid('requestAndroidPermissions'); },
 
   getAndroidInfo() {
     const native = getNativeBridge();
@@ -257,32 +356,36 @@ export const bridge = {
     }
   },
 
+  /**
+   * Computes an 8-point Permission Health summary for the UI.
+   */
+  getPermissionHealth(infoInput) {
+    const info = infoInput || this.getAndroidInfo();
+    const items = [
+      { key: 'overlay', label: 'Display over other apps', detail: 'Keeps the Atomic Island alive around your camera punch-hole', granted: Boolean(info.overlayGranted), critical: true, action: 'openOverlaySettings' },
+      { key: 'notifications', label: 'Notifications', detail: 'Shows live timers, gentle cutoff alerts, and session controls', granted: Boolean(info.notificationsGranted), critical: true, action: 'requestAndroidPermissions' },
+      { key: 'promoted', label: 'Android 16 Live Updates', detail: 'Promotes ongoing focus & run timers to status bar & lock screen', granted: Boolean(info.promotedNotificationsGranted), critical: true, action: 'openLiveUpdateSettings' },
+      { key: 'usage', label: 'Usage Access (Screen Time)', detail: 'Reads real phone minutes & powers opt-in Brainrot nudges', granted: Boolean(info.usageStatsGranted), critical: false, action: 'openUsageSettings' },
+      { key: 'activity', label: 'Physical Activity (Steps)', detail: 'Feeds real hardware step counts into Run sessions', granted: Boolean(info.activityRecognitionGranted), critical: false, action: 'requestAndroidPermissions' },
+      { key: 'battery', label: 'Unrestricted Battery', detail: 'Prevents Android from putting the Atomic Island timer to sleep', granted: Boolean(info.batteryOptimizationIgnored), critical: true, action: 'openBatteryOptimizationSettings' },
+      { key: 'alarm', label: 'Exact Alarms', detail: 'Fires Work Hard-Stop, Bedtime & Morning reminders on time', granted: Boolean(info.exactAlarmGranted), critical: false, action: 'openExactAlarmSettings' },
+      { key: 'autostart', label: info.isVivo ? 'Vivo Autostart & Background' : 'Background App Info', detail: info.isVivo ? 'Allow Autostart & lock Stead in Recents on OriginOS 6' : 'Verify unrestricted background running in App Info', granted: Boolean(info.serviceRunning && info.batteryOptimizationIgnored), critical: false, action: 'openAutostartSettings' },
+    ];
+    const score = items.filter((i) => i.granted).length;
+    const criticalMissing = items.filter((i) => i.critical && !i.granted).length;
+    return { score, total: items.length, criticalMissing, items };
+  },
+
   getInsets() {
     return { ...lastInsets };
   },
 
-  onAction(fn) {
-    actionListeners.add(fn);
-    return () => actionListeners.delete(fn);
-  },
-
-  onStepUpdate(fn) {
-    stepListeners.add(fn);
-    return () => stepListeners.delete(fn);
-  },
-
-  onInsets(fn) {
-    insetListeners.add(fn);
-    return () => insetListeners.delete(fn);
-  },
-
-  onPermissionState(fn) {
-    permissionListeners.add(fn);
-    return () => permissionListeners.delete(fn);
-  },
-
-  registerBackHandler(fn) {
-    backHandlers.add(fn);
-    return () => backHandlers.delete(fn);
-  },
+  onAction(fn) { actionListeners.add(fn); return () => actionListeners.delete(fn); },
+  onStepUpdate(fn) { stepListeners.add(fn); return () => stepListeners.delete(fn); },
+  onInsets(fn) { insetListeners.add(fn); return () => insetListeners.delete(fn); },
+  onPermissionState(fn) { permissionListeners.add(fn); return () => permissionListeners.delete(fn); },
+  onUsageStats(fn) { usageListeners.add(fn); return () => usageListeners.delete(fn); },
+  onBrainrotNudge(fn) { brainrotListeners.add(fn); return () => brainrotListeners.delete(fn); },
+  onIslandStateChange(fn) { islandStateListeners.add(fn); return () => islandStateListeners.delete(fn); },
+  registerBackHandler(fn) { backHandlers.add(fn); return () => backHandlers.delete(fn); },
 };

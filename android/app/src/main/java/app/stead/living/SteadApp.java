@@ -49,7 +49,7 @@ public final class SteadApp extends Application {
     public static String formatCrashReport(Thread thread, Throwable throwable) {
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
-        pw.println("Stead v1.0.1 Crash Report");
+        pw.println("Stead v2.0.0 Crash Report");
         pw.println("Device: " + Build.MANUFACTURER + " " + Build.MODEL);
         pw.println("Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
         pw.println("Thread: " + (thread != null ? thread.getName() : "unknown"));

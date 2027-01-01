@@ -554,6 +554,503 @@
     flex-shrink: 0;
   }
 
+  /* ── v2.0.0: Today Android Setup Banner ─────────────────────────────── */
+  .setup-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-4);
+    padding: var(--space-4) var(--space-5);
+    border-radius: var(--radius-lg);
+    background-color: var(--color-warm-soft);
+    color: var(--color-warm-ink);
+    border: 1px solid color-mix(in oklab, var(--color-warm) 26%, transparent);
+    min-inline-size: 0;
+  }
+  .setup-banner[data-tone="mind"] {
+    background-color: var(--color-mind-soft);
+    color: var(--color-mind-ink);
+    border-color: color-mix(in oklab, var(--color-mind) 26%, transparent);
+  }
+  .setup-banner-main {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-inline-size: 0;
+    flex: 1 1 240px;
+  }
+  .setup-banner-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+  .setup-banner-title {
+    font-size: var(--text-sm);
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .setup-banner-sub {
+    font-size: var(--text-xs);
+    color: var(--ink-muted);
+    line-height: 1.45;
+  }
+  .setup-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  /* ── v2.0.0: Permission Health Center ───────────────────────────────── */
+  .perm-score-bar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-subtle);
+  }
+  .perm-score-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .perm-score-value {
+    font-family: var(--font-mono);
+    font-size: var(--text-xl);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .perm-score-meta {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+
+  .perm-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-inline-size: 0;
+  }
+  .perm-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-subtle);
+    border: 1px solid transparent;
+    min-inline-size: 0;
+    transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  }
+  .perm-row[data-granted="true"] {
+    background-color: color-mix(in oklab, var(--color-positive-soft) 56%, var(--surface-subtle));
+  }
+  .perm-row[data-granted="false"] {
+    border-color: var(--hairline);
+  }
+  .perm-row-info {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-inline-size: 0;
+    flex: 1 1 220px;
+  }
+  .perm-row-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+  .perm-row-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .perm-row-desc {
+    font-size: var(--text-xs);
+    color: var(--ink-muted);
+    line-height: 1.45;
+  }
+  .perm-row-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  /* ── v2.0.0: Real Android Screen-Time & Brainrot Usage Bars ─────────── */
+  .usage-app-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-inline-size: 0;
+  }
+  .usage-app-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-subtle);
+    min-inline-size: 0;
+  }
+  .usage-app-icon {
+    inline-size: 34px;
+    block-size: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--color-mind-soft);
+    color: var(--color-mind-ink);
+    font-family: var(--font-display);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .usage-app-row[data-brainrot="true"] .usage-app-icon {
+    background-color: var(--color-caution-soft);
+    color: var(--color-caution-ink);
+  }
+  .usage-app-main {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+  .usage-app-name-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+  .usage-app-name {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .usage-app-tag {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-caution-soft);
+    color: var(--color-caution-ink);
+    white-space: nowrap;
+  }
+  .usage-app-mins {
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    white-space: nowrap;
+    text-align: end;
+  }
+  .usage-app-sub {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: var(--ink-muted);
+  }
+  .usage-bar {
+    inline-size: 100%;
+    block-size: 7px;
+    border-radius: var(--radius-pill);
+    background-color: var(--surface-muted);
+    overflow: hidden;
+  }
+  .usage-bar-fill {
+    block-size: 100%;
+    border-radius: inherit;
+    background-color: var(--color-mind);
+    transition: inline-size var(--dur-slow) var(--ease-out);
+  }
+  .usage-app-row[data-brainrot="true"] .usage-bar-fill {
+    background-color: var(--color-move);
+  }
+
+  /* ── v2.0.0: Vivo T3 5G / OriginOS 6 Punch-Hole Calibration Preview ─── */
+  .calibration-preview {
+    --cal-y: 0px;
+    --cal-gap: 28px;
+    --cal-scale: 1;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-3);
+    min-block-size: 112px;
+    padding: 16px 16px 18px;
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-muted);
+    border: 1px solid var(--hairline);
+    overflow: hidden;
+  }
+  .calibration-status-row {
+    inline-size: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    pointer-events: none;
+    position: relative;
+    z-index: 1;
+  }
+  .cal-guide-line {
+    position: absolute;
+    inset-inline: 12px;
+    inset-block-start: calc(38px + var(--cal-y));
+    block-size: 1px;
+    border-block-start: 1px dashed var(--color-mind);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+  .calibration-preview.is-guiding .cal-guide-line {
+    opacity: 0.72;
+  }
+  .cal-pill {
+    position: relative;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--cal-gap);
+    min-block-size: 38px;
+    padding-inline: 14px;
+    padding-block: 6px;
+    border-radius: var(--radius-pill);
+    background-color: var(--island-bg);
+    color: var(--island-ink);
+    border: 1px solid var(--island-hairline);
+    box-shadow:
+      inset 0 1px 0 var(--island-specular),
+      var(--island-shadow);
+    transform: translateY(var(--cal-y)) scale(var(--cal-scale));
+    transform-origin: top center;
+    transition: transform var(--dur-fast) var(--ease-out), gap var(--dur-fast) var(--ease-out);
+  }
+  .cal-wing {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cal-wing-timer {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--island-mind);
+  }
+  .cal-camera-hole {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    transform: translate(-50%, -50%);
+    inline-size: 18px;
+    block-size: 18px;
+    border-radius: var(--radius-pill);
+    background: radial-gradient(circle at 38% 36%, #243030 0%, #050707 52%, #000000 100%);
+    border: 1.5px solid rgb(255 255 255 / 0.22);
+    pointer-events: none;
+  }
+  .calibration-preview.is-guiding .cal-camera-hole {
+    outline: 2px dashed var(--island-warm);
+    outline-offset: 4px;
+  }
+  .cal-caption {
+    margin-block-start: auto;
+    font-size: var(--text-xs);
+    color: var(--ink-muted);
+    text-align: center;
+  }
+
+  /* ── v2.0.0: Cross-Device Sync Status Card ──────────────────────────── */
+  .sync-status-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: clamp(1.1rem, 2.2vw, 1.5rem);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-xs);
+    min-inline-size: 0;
+  }
+  .sync-status-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .sync-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    background-color: var(--surface-muted);
+    color: var(--ink-muted);
+    white-space: nowrap;
+  }
+  .sync-pill-dot {
+    inline-size: 8px;
+    block-size: 8px;
+    border-radius: var(--radius-pill);
+    background-color: var(--ink-muted);
+    flex-shrink: 0;
+  }
+  .sync-pill[data-status="connected"] {
+    background-color: var(--color-positive-soft);
+    color: var(--color-positive-ink);
+  }
+  .sync-pill[data-status="connected"] .sync-pill-dot {
+    background-color: var(--color-positive);
+  }
+  .sync-pill[data-status="syncing"] {
+    background-color: var(--color-warm-soft);
+    color: var(--color-warm-ink);
+  }
+  .sync-pill[data-status="syncing"] .sync-pill-dot {
+    background-color: var(--color-warm);
+  }
+  .sync-pill[data-status="error"] {
+    background-color: var(--color-caution-soft);
+    color: var(--color-caution-ink);
+  }
+  .sync-pill[data-status="error"] .sync-pill-dot {
+    background-color: var(--color-move);
+  }
+  .sync-meta {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── v2.0.0: Home Screen Widget & Quick Settings Tile Guide Grid ────── */
+  .widget-guide-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: var(--space-4);
+    min-inline-size: 0;
+  }
+  .widget-guide-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-subtle);
+    min-inline-size: 0;
+  }
+  .widget-mockup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--surface);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-sm);
+  }
+  .widget-mockup-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    text-align: center;
+  }
+  .widget-mockup-val {
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .widget-mockup-lbl {
+    font-size: 0.68rem;
+    color: var(--ink-muted);
+  }
+  .widget-mockup-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .widget-mockup-btn {
+    padding: 6px 4px;
+    border-radius: var(--radius-xs);
+    background-color: var(--pillar-soft, var(--surface-muted));
+    color: var(--pillar-ink, var(--ink));
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .qs-tile-mockup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    align-self: flex-start;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-mind-strong);
+    color: var(--color-mind-contrast);
+    box-shadow: var(--shadow-xs);
+  }
+  .qs-tile-copy {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.25;
+  }
+  .qs-tile-title {
+    font-size: var(--text-sm);
+    font-weight: 700;
+  }
+  .qs-tile-sub {
+    font-size: 0.72rem;
+    opacity: 0.88;
+  }
+
+  /* Forced Colors safety for calibration preview pill */
+  @media (forced-colors: active) {
+    .cal-pill,
+    .setup-banner,
+    .perm-row,
+    .widget-mockup {
+      border: 1.5px solid CanvasText;
+    }
+  }
+
   @media print {
     .sidebar,
     .mobile-nav,

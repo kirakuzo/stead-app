@@ -2,14 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.stead.living">
 
-    <!-- Optional network access for Google Fonts stylesheet fallback; app is 100% offline-ready. -->
+    <!-- Optional network access for Google Fonts fallback & user-configured Stead Sync Server -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Android 13+ notification delivery & Android 16 Live Updates promotion -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
-    <!-- Foreground service (specialUse) for active Atomic Island Live Updates & overlay -->
+    <!-- Foreground service (specialUse) for persistent Atomic Island Live Updates & punch-hole overlay -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
@@ -19,8 +19,13 @@
     <!-- Step counting during active Run sessions (graceful fallback when unavailable) -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
-    <!-- Optional screen-time helper link for Digital Wellbeing / Usage Access Settings -->
+    <!-- Real screen-time & brainrot app detection via UsageStatsManager (special app access) -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+
+    <!-- Keep background reminders & Live Island alive across sleep/reboots (user opt-in) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- Tactile haptics for calm Atomic Island interactions -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -28,6 +33,27 @@
     <uses-feature
         android:name="android.hardware.sensor.stepcounter"
         android:required="false" />
+
+    <!-- Play Store-safe package visibility (NO QUERY_ALL_PACKAGES) -->
+    <queries>
+        <package android:name="com.instagram.android" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.zhiliaoapp.musically" />
+        <package android:name="com.ss.android.ugc.trill" />
+        <package android:name="com.snapchat.android" />
+        <package android:name="com.reddit.frontpage" />
+        <package android:name="com.twitter.android" />
+        <package android:name="com.facebook.katana" />
+        <package android:name="in.mohalla.video" />
+        <package android:name="com.eterno.shortvideos" />
+        <package android:name="in.mohalla.sharechat" />
+        <package android:name="com.instagram.barcelona" />
+        <package android:name="com.netflix.mediaclient" />
+        <package android:name="in.startv.hotstar" />
+        <package android:name="com.amazon.avod.thirdpartyclient" />
+        <package android:name="com.vivo.permissionmanager" />
+        <package android:name="com.iqoo.secure" />
+    </queries>
 
     <application
         android:name=".SteadApp"
@@ -64,15 +90,53 @@
         <service
             android:name=".AtomicIslandService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Live Atomic Island floating overlay and ongoing focus, run, sleep, and detox session progress tracker" />
+                android:value="Live Atomic Island camera punch-hole floating overlay and ongoing focus, run, sleep, and detox session progress tracker" />
+        </service>
+
+        <service
+            android:name=".SteadTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_stead"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <receiver
             android:name=".IslandActionReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true"
+            android:permission="android.permission.RECEIVE_BOOT_COMPLETED">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".SteadWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/stead_widget_info" />
+        </receiver>
 
     </application>
 </manifest>

@@ -96,8 +96,16 @@ export function render(container, ctx) {
   let reflectionStep = 0;
   let moveReserve = 1.0;
   let androidInfo = bridge.getAndroidInfo();
+  let guideTimer = null;
+  let liveTestResult = null;
+  let syncStatus = (store.getState().profile.sync?.syncKey ? 'connected' : 'offline');
+  let syncMessage = '';
+  let lastPairCode = '';
   let unsubPerm = null;
   let unsubStore = null;
+
+  const PERM_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" style="flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6l7-3z"/><path d="m9 12 2 2 4-4"/></svg>';
+  const CLOCK_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" style="flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
   function renderWheelArea() {
     const profile = store.getState().profile;
@@ -184,83 +192,472 @@ export function render(container, ctx) {
     });
   }
 
+  function formatSyncedTime(iso) {
+    if (!iso) return 'Not synced yet';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Not synced yet';
+    try {
+      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return d.toISOString();
+    }
+  }
+
   function renderAndroidSection() {
     const slot = container.querySelector('[data-android-slot]');
     if (!slot) return;
     androidInfo = bridge.getAndroidInfo();
     const isNative = androidInfo.isAndroid;
     const profile = store.getState().profile;
+    const health = bridge.getPermissionHealth
+      ? bridge.getPermissionHealth(androidInfo)
+      : { score: 0, total: 8, criticalMissing: 0, items: [] };
+    const pct = Math.round((health.score / Math.max(1, health.total)) * 100);
+    const ic = island.getConfig ? island.getConfig() : (profile.islandConfig || {
+      yOffsetDp: 0,
+      cameraGapDp: 38,
+      widthScale: 1.0,
+      idlePillEnabled: true,
+      brainrotNudge: true,
+      liveUpdateEnabled: true,
+    });
+    const alarms = profile.alarms || { workStopEnabled: true, bedtimeEnabled: true, morningEnabled: true };
+    const syncCfg = profile.sync || { serverUrl: '', syncKey: '', deviceName: 'Stead Device', lastSyncedAt: null };
+    const today = store.getTodayMetrics();
 
-    slot.innerHTML = `<div class="split-row">
-        <h2 style="font-size:var(--text-xl)">Android 16 Native Controls</h2>
-        <span class="native-status-pill" data-granted="${isNative}">${isNative ? `Android ${esc(androidInfo.androidVersion || '16')} · API ${esc(androidInfo.apiLevel)}` : 'Web Preview Mode'}</span>
+    const defaultUrlHint = typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin) && !window.location.origin.includes('appassets')
+      ? window.location.origin
+      : 'http://192.168.1.10:8080';
+
+    slot.innerHTML = `
+      <!-- 1. Permission Health Center -->
+      <article class="card stack" data-pillar="mind" aria-labelledby="perm-health-title">
+        <div class="split-row">
+          <div>
+            <h2 id="perm-health-title" style="font-size:var(--text-xl)">System Setup &amp; Permission Health</h2>
+            <p class="small muted">${
+              isNative
+                ? `Keep your floating Atomic Island, Live Updates, alarms, and usage insights running reliably${androidInfo.isVivo ? ' on Vivo OriginOS 6' : ''}.`
+                : 'Preview the 8-point Android 16 health checklist. All native toggles activate inside the installed APK.'
+            }</p>
+          </div>
+          <div class="cluster">
+            ${androidInfo.isVivo ? '<span class="badge" data-pillar="warm">Vivo · OriginOS 6</span>' : ''}
+            <span class="native-status-pill" data-granted="${isNative}">${isNative ? `Android ${esc(androidInfo.androidVersion || '16')} · API ${esc(androidInfo.apiLevel)}` : 'Web Preview'}</span>
+          </div>
+        </div>
+
+        <div class="perm-score-bar" data-pillar="${health.criticalMissing > 0 && isNative ? 'warm' : 'mind'}">
+          <div class="perm-score-head">
+            <span class="perm-score-value">${isNative ? `${health.score}/${health.total} Ready` : 'APK Ready · 8 Checks'}</span>
+            <span class="perm-score-meta">${
+              isNative
+                ? health.criticalMissing > 0
+                  ? `${health.criticalMissing} essential needed`
+                  : 'All essentials active'
+                : 'Install APK below to grant'
+            }</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="inline-size:${isNative ? pct : 0}%"></div>
+          </div>
+        </div>
+
+        <div class="perm-list">
+          ${health.items
+            .map(
+              (item) => `<div class="perm-row" data-granted="${item.granted}">
+                <div class="perm-row-info">
+                  <span class="icon-badge" data-pillar="${item.granted ? 'detox' : item.critical ? 'warm' : 'mind'}">${PERM_ICON}</span>
+                  <div class="perm-row-copy">
+                    <div class="perm-row-title">${esc(item.label)}${item.critical ? ' · Essential' : ''}</div>
+                    <div class="perm-row-desc">${esc(item.detail)}</div>
+                  </div>
+                </div>
+                <div class="perm-row-actions">
+                  <span class="native-status-pill" data-granted="${item.granted}">${isNative ? (item.granted ? 'Granted' : 'Needs setup') : 'APK'}</span>
+                  <button type="button" class="btn ${item.granted ? 'btn-ghost' : 'btn-secondary'} btn-sm" data-perm-action="${esc(item.action)}" ${isNative ? '' : 'aria-disabled="true"'}>
+                    ${item.granted ? 'Manage' : 'Grant'}
+                  </button>
+                </div>
+              </div>`
+            )
+            .join('')}
+        </div>
+
+        <div class="row-item" data-pillar="warm" style="flex-direction:column;align-items:flex-start;gap:4px">
+          <span class="small" style="font-weight:700">Vivo T3 5G / OriginOS 6 Keep-Alive Steps</span>
+          <p class="xs muted">To stop OriginOS from closing the floating island when Stead is swiped away: (1) Enable <strong>Autostart</strong>, (2) set Battery to <strong>Unrestricted</strong>, and (3) swipe down on Stead in the <strong>Recents</strong> switcher to tap the Lock icon.</p>
+        </div>
+
+        <div class="cluster">
+          <button type="button" class="btn btn-secondary btn-sm" data-open-appinfo ${isNative ? '' : 'aria-disabled="true"'}>Open App Info</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-refresh-android>Refresh Status</button>
+        </div>
+      </article>
+
+      <!-- 2. Camera Punch-Hole Island Calibration -->
+      <article class="card stack" data-pillar="mind" aria-labelledby="cal-title">
+        <div class="split-row">
+          <div>
+            <h2 id="cal-title" style="font-size:var(--text-xl)">Camera Punch-Hole Island Calibration</h2>
+            <p class="small muted">Align the floating obsidian capsule right around your front-camera lens so the timer sits cleanly beside the hole.</p>
+          </div>
+          <span class="badge" data-pillar="mind">${androidInfo.hasDisplayCutout ? `Cutout ${Math.round(androidInfo.cutoutWidthPx)}×${Math.round(androidInfo.cutoutHeightPx)}px` : 'Center Punch-Hole'}</span>
+        </div>
+
+        <div class="calibration-preview" data-cal-preview style="--cal-y:${Math.round(Number(ic.yOffsetDp) || 0)}px;--cal-gap:${Math.round(Number(ic.cameraGapDp) || 38)}px;--cal-scale:${Number(ic.widthScale) || 1}">
+          <div class="calibration-status-row">
+            <span>9:41</span>
+            <span>5G · 100%</span>
+          </div>
+          <div class="cal-guide-line" aria-hidden="true"></div>
+          <div class="cal-pill" aria-hidden="true">
+            <span class="cal-wing"><span>Study</span></span>
+            <span class="cal-camera-hole"></span>
+            <span class="cal-wing"><span class="cal-wing-timer">24:18</span></span>
+          </div>
+          <div class="cal-caption">Live preview · Y ${Number(ic.yOffsetDp) || 0}dp · Gap ${Number(ic.cameraGapDp) || 38}dp · ${(Number(ic.widthScale) || 1).toFixed(2)}×</div>
+        </div>
+
+        <div class="grid grid-3">
+          <div class="field">
+            <label class="field-label" for="cal-y-offset">
+              <span>Y Offset</span>
+              <span class="mono" data-cal-y-lbl>${Number(ic.yOffsetDp) || 0} dp</span>
+            </label>
+            <input id="cal-y-offset" class="range" type="range" min="-20" max="30" step="1" value="${esc(ic.yOffsetDp ?? 0)}">
+          </div>
+          <div class="field">
+            <label class="field-label" for="cal-gap">
+              <span>Camera Gap</span>
+              <span class="mono" data-cal-gap-lbl>${Number(ic.cameraGapDp) || 38} dp</span>
+            </label>
+            <input id="cal-gap" class="range" type="range" min="0" max="72" step="1" value="${esc(ic.cameraGapDp ?? 38)}">
+          </div>
+          <div class="field">
+            <label class="field-label" for="cal-scale">
+              <span>Width Scale</span>
+              <span class="mono" data-cal-scale-lbl>${(Number(ic.widthScale) || 1).toFixed(2)}×</span>
+            </label>
+            <input id="cal-scale" class="range" type="range" min="0.8" max="1.25" step="0.05" value="${esc(ic.widthScale ?? 1)}">
+          </div>
+        </div>
+
+        <div class="stack-sm">
+          <label class="switch-row" data-pillar="mind">
+            <span class="switch-copy">
+              <span class="small" style="font-weight:600">Enable floating overlay capsule</span>
+              <span class="xs muted">Draws the live capsule above other apps when permissions are granted.</span>
+            </span>
+            <input type="checkbox" class="switch" id="toggle-android-overlay" ${profile.androidOverlayEnabled ? 'checked' : ''}>
+          </label>
+          <label class="switch-row" data-pillar="mind">
+            <span class="switch-copy">
+              <span class="small" style="font-weight:600">Idle Pill on Home Screen</span>
+              <span class="xs muted">Keeps a quiet home-screen pill with quick launchers even when no timer is active.</span>
+            </span>
+            <input type="checkbox" class="switch" id="toggle-idle-pill" ${ic.idlePillEnabled !== false ? 'checked' : ''}>
+          </label>
+          <label class="switch-row" data-pillar="detox">
+            <span class="switch-copy">
+              <span class="small" style="font-weight:600">Brainrot App Nudge</span>
+              <span class="xs muted">Gently pulses a “Back to Stead” cue if a distracting app opens during Detox or Phone-Away Study.</span>
+            </span>
+            <input type="checkbox" class="switch" id="toggle-brainrot-nudge" ${ic.brainrotNudge !== false ? 'checked' : ''}>
+          </label>
+          <label class="switch-row" data-pillar="sleep">
+            <span class="switch-copy">
+              <span class="small" style="font-weight:600">Android 16 Live Updates</span>
+              <span class="xs muted">Promotes ongoing Run, Study, Sleep, and Detox timers into the status bar chip &amp; lock screen.</span>
+            </span>
+            <input type="checkbox" class="switch" id="toggle-live-updates" ${ic.liveUpdateEnabled !== false ? 'checked' : ''}>
+          </label>
+        </div>
+
+        <div class="cluster">
+          <button type="button" class="btn btn-primary btn-sm" data-align-guide>Align Guide (5s)</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-test-live-update>Test Live Update</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-cal-reset>Reset Position</button>
+        </div>
+        ${
+          liveTestResult
+            ? `<div class="row-item" data-pillar="${liveTestResult.promoted ? 'detox' : 'warm'}">
+                <span class="small">${esc(liveTestResult.message || (liveTestResult.promoted ? 'Live Update promoted cleanly.' : 'Posted as standard notification.'))}</span>
+                <span class="native-status-pill" data-granted="${Boolean(liveTestResult.promoted)}">${liveTestResult.promoted ? 'Promoted' : 'Standard'}</span>
+              </div>`
+            : ''
+        }
+      </article>
+
+      <!-- 3. Gentle Alarms + Widget & Quick Settings Tile Guide -->
+      <div class="grid grid-2">
+        <article class="card stack" data-pillar="warm" aria-labelledby="alarms-title">
+          <div class="split-row">
+            <h2 id="alarms-title" style="font-size:var(--text-xl)">Gentle Daily Alarms</h2>
+            <span class="badge" data-pillar="warm">${CLOCK_ICON}<span>Exact when granted</span></span>
+          </div>
+          <p class="small muted">Respects your quiet hours and survives phone restarts.</p>
+          <div class="stack-sm">
+            <label class="switch-row">
+              <span class="switch-copy">
+                <span class="small" style="font-weight:600">Work Hard-Stop · ${esc(fmtHour24(profile.workStopHour))}</span>
+                <span class="xs muted">Gentle reminder to close tabs and reclaim your evening.</span>
+              </span>
+              <input type="checkbox" class="switch" data-alarm-key="workStopEnabled" ${alarms.workStopEnabled !== false ? 'checked' : ''}>
+            </label>
+            <label class="switch-row" data-pillar="sleep">
+              <span class="switch-copy">
+                <span class="small" style="font-weight:600">Bedtime Wind-Down · ${esc(profile.bedtime)}</span>
+                <span class="xs muted">Soft cue 45 minutes before target sleep to dim screens.</span>
+              </span>
+              <input type="checkbox" class="switch" data-alarm-key="bedtimeEnabled" ${alarms.bedtimeEnabled !== false ? 'checked' : ''}>
+            </label>
+            <label class="switch-row" data-pillar="detox">
+              <span class="switch-copy">
+                <span class="small" style="font-weight:600">Morning Phone-Free · ${esc(profile.wakeTime)}</span>
+                <span class="xs muted">Protects your first unhurried minutes from newsfeeds.</span>
+              </span>
+              <input type="checkbox" class="switch" data-alarm-key="morningEnabled" ${alarms.morningEnabled !== false ? 'checked' : ''}>
+            </label>
+          </div>
+        </article>
+
+        <article class="sync-status-card" aria-labelledby="sync-title">
+          <div class="sync-status-head">
+            <h2 id="sync-title" style="font-size:var(--text-xl)">Cross-Device Sync Server</h2>
+            <span class="sync-pill" data-status="${esc(syncStatus)}"><span class="sync-pill-dot" aria-hidden="true"></span>${esc(syncStatus)}</span>
+          </div>
+          <p class="sync-meta">Last synced: ${esc(formatSyncedTime(syncCfg.lastSyncedAt))}${syncMessage ? ` · ${esc(syncMessage)}` : ''}</p>
+          ${lastPairCode ? `<div class="row-item" data-pillar="mind"><span class="small">Pairing code: <strong class="mono">${esc(lastPairCode)}</strong></span><span class="xs muted">Paired</span></div>` : ''}
+          <div class="field">
+            <label class="field-label xs" for="sync-url">Server URL</label>
+            <input id="sync-url" class="input mono" type="url" placeholder="${esc(defaultUrlHint)}" value="${esc(syncCfg.serverUrl || '')}">
+          </div>
+          <div class="grid grid-2">
+            <div class="field">
+              <label class="field-label xs" for="sync-device">Device name</label>
+              <input id="sync-device" class="input" type="text" maxlength="64" placeholder="Vivo T3 5G" value="${esc(syncCfg.deviceName || 'Stead Device')}">
+            </div>
+            <div class="field">
+              <label class="field-label xs" for="sync-existing-key">Existing key (optional)</label>
+              <input id="sync-existing-key" class="input mono" type="password" autocomplete="off" placeholder="Link another device">
+            </div>
+          </div>
+          <div class="cluster">
+            <button type="button" class="btn btn-primary btn-sm" data-pillar="mind" data-sync-pair>${syncCfg.syncKey ? 'Re-pair Device' : 'Pair Device'}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-sync-now ${syncCfg.syncKey ? '' : 'aria-disabled="true"'}>Sync Now</button>
+            ${syncCfg.syncKey ? '<button type="button" class="btn btn-ghost btn-sm" data-sync-disconnect>Disconnect</button>' : ''}
+          </div>
+        </article>
       </div>
-      <p class="small muted">${
-        isNative
-          ? 'Manage live floating OriginOS 6-style overlay capsules, promoted Live Update notifications, and phone usage helpers.'
-          : 'When installed as the Android 16 APK, these switches unlock native floating overlay pills, Live Update notifications, and hardware step sensing.'
-      }</p>
 
-      <div class="list-divided">
-        <div class="row-item">
-          <span class="small">Floating Atomic Island Overlay</span>
-          <span class="native-status-pill" data-granted="${androidInfo.overlayGranted}">${isNative ? (androidInfo.overlayGranted ? 'Granted' : 'Permission needed') : 'APK ready'}</span>
+      <!-- 4. Home Screen Widget & Quick Settings Tile Guide -->
+      <article class="card stack" aria-labelledby="widget-guide-title">
+        <div class="split-row">
+          <div>
+            <h2 id="widget-guide-title" style="font-size:var(--text-xl)">Home Screen Widget &amp; Quick Settings Tile</h2>
+            <p class="small muted">Start focus, movement, or detox without even opening the app.</p>
+          </div>
+          ${isNative ? '<button type="button" class="btn btn-secondary btn-sm" data-refresh-widget>Refresh Widget</button>' : ''}
         </div>
-        <div class="row-item">
-          <span class="small">Live Updates &amp; Notifications</span>
-          <span class="native-status-pill" data-granted="${androidInfo.notificationsGranted}">${isNative ? (androidInfo.notificationsGranted ? (androidInfo.promotedNotificationsSupported ? 'Promoted Live Ready' : 'Granted') : 'Permission needed') : 'APK ready'}</span>
+        <div class="widget-guide-grid">
+          <div class="widget-guide-item">
+            <div class="widget-mockup" aria-label="4 by 2 home screen widget preview">
+              <div class="widget-mockup-stats">
+                <div><div class="widget-mockup-val">${esc(today.studyMins)}m</div><div class="widget-mockup-lbl">Study</div></div>
+                <div><div class="widget-mockup-val">${Number(today.runKm).toFixed(1)}</div><div class="widget-mockup-lbl">Run km</div></div>
+                <div><div class="widget-mockup-val">${Number(today.phoneFreeHrs).toFixed(1)}h</div><div class="widget-mockup-lbl">Free</div></div>
+                <div><div class="widget-mockup-val">${Number(today.sleepHrs).toFixed(1)}h</div><div class="widget-mockup-lbl">Sleep</div></div>
+              </div>
+              <div class="widget-mockup-actions">
+                <button type="button" class="widget-mockup-btn" data-pillar="mind" data-wlaunch="study">Study</button>
+                <button type="button" class="widget-mockup-btn" data-pillar="move" data-wlaunch="run">Run</button>
+                <button type="button" class="widget-mockup-btn" data-pillar="detox" data-wlaunch="detox">Detox</button>
+                <button type="button" class="widget-mockup-btn" data-pillar="sleep" data-wlaunch="sleep">Sleep</button>
+              </div>
+            </div>
+            <p class="xs muted"><strong>Add Widget:</strong> Long-press an empty spot on your home screen → <strong>Widgets</strong> → <strong>Stead</strong> (4×2). Tapping any button launches straight into the live Atomic Island.</p>
+          </div>
+          <div class="widget-guide-item">
+            <div class="qs-tile-mockup" aria-label="Quick Settings tile preview">
+              <span class="icon-badge" data-pillar="mind">${PERM_ICON}</span>
+              <div class="qs-tile-copy">
+                <span class="qs-tile-title">Stead Focus</span>
+                <span class="qs-tile-sub">25m Study + Detox Dual Island</span>
+              </div>
+            </div>
+            <p class="xs muted"><strong>Add Quick Settings Tile:</strong> Swipe down twice from the top of your screen → tap the pencil/<strong>Edit</strong> icon → drag <strong>Stead Focus</strong> into your active tiles.</p>
+          </div>
         </div>
-        <div class="row-item">
-          <span class="small">Digital Wellbeing / Usage Access</span>
-          <span class="native-status-pill" data-granted="${androidInfo.usageStatsGranted}">${isNative ? (androidInfo.usageStatsGranted ? 'Granted' : 'Optional') : 'Manual guide on web'}</span>
-        </div>
-        <div class="row-item">
-          <span class="small">Hardware Step Counter</span>
-          <span class="native-status-pill" data-granted="${androidInfo.stepsSupported && androidInfo.activityRecognitionGranted}">${isNative ? (androidInfo.stepsSupported ? 'Supported' : 'No sensor') : 'Simulated in browser'}</span>
-        </div>
-      </div>
+      </article>
+    `;
 
-      <label class="switch-row" data-pillar="mind">
-        <span class="switch-copy">
-          <span class="small" style="font-weight:600">Enable floating overlay capsule</span>
-          <span class="xs muted">Keeps live Run, Study, Sleep, or Detox pill ticking outside the app.</span>
-        </span>
-        <input type="checkbox" class="switch" id="toggle-android-overlay" ${profile.androidOverlayEnabled ? 'checked' : ''}>
-      </label>
+    // Wire permission rows
+    slot.querySelectorAll('[data-perm-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const actionName = btn.dataset.permAction;
+        if (!isNative) {
+          ctx.toast('Available inside APK', 'Install the Android 16 APK below to grant native permissions.', 'warm');
+          return;
+        }
+        if (typeof bridge[actionName] === 'function') {
+          bridge[actionName]();
+        }
+      });
+    });
 
-      <div class="cluster">
-        <button type="button" class="btn btn-secondary btn-sm" data-req-perms ${isNative ? '' : 'aria-disabled="true"'}>Request Permissions</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-open-usage ${isNative ? '' : 'aria-disabled="true"'}>Open Usage Access</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-refresh-android>Refresh Status</button>
-      </div>`;
+    slot.querySelector('[data-open-appinfo]')?.addEventListener('click', () => {
+      if (!isNative) {
+        ctx.toast('Available inside APK', 'App Info opens inside the installed Android app.', 'warm');
+        return;
+      }
+      bridge.openAppInfoSettings();
+    });
+
+    slot.querySelector('[data-refresh-android]')?.addEventListener('click', () => {
+      renderAndroidSection();
+      ctx.toast('Status refreshed', isNative ? `API ${androidInfo.apiLevel} · ${androidInfo.deviceModel || 'Device'}` : 'Running in web preview mode', 'mind');
+    });
+
+    // Wire calibration preview & sliders without losing focus
+    const previewEl = slot.querySelector('[data-cal-preview]');
+    const updateCalPreview = (patch) => {
+      const next = island.setConfig ? island.setConfig(patch) : store.updateIslandConfig(patch);
+      if (previewEl) {
+        previewEl.style.setProperty('--cal-y', `${Math.round(Number(next.yOffsetDp) || 0)}px`);
+        previewEl.style.setProperty('--cal-gap', `${Math.round(Number(next.cameraGapDp) || 38)}px`);
+        previewEl.style.setProperty('--cal-scale', `${Number(next.widthScale) || 1}`);
+        const cap = previewEl.querySelector('.cal-caption');
+        if (cap) cap.textContent = `Live preview · Y ${next.yOffsetDp}dp · Gap ${next.cameraGapDp}dp · ${Number(next.widthScale).toFixed(2)}×`;
+      }
+      const yl = slot.querySelector('[data-cal-y-lbl]');
+      const gl = slot.querySelector('[data-cal-gap-lbl]');
+      const sl = slot.querySelector('[data-cal-scale-lbl]');
+      if (yl) yl.textContent = `${next.yOffsetDp} dp`;
+      if (gl) gl.textContent = `${next.cameraGapDp} dp`;
+      if (sl) sl.textContent = `${Number(next.widthScale).toFixed(2)}×`;
+    };
+
+    slot.querySelector('#cal-y-offset')?.addEventListener('input', (e) => updateCalPreview({ yOffsetDp: Number(e.target.value) }));
+    slot.querySelector('#cal-gap')?.addEventListener('input', (e) => updateCalPreview({ cameraGapDp: Number(e.target.value) }));
+    slot.querySelector('#cal-scale')?.addEventListener('input', (e) => updateCalPreview({ widthScale: Number(e.target.value) }));
 
     slot.querySelector('#toggle-android-overlay')?.addEventListener('change', (e) => {
       const enabled = e.target.checked;
       store.updateProfile({ androidOverlayEnabled: enabled });
       bridge.setOverlayEnabled(enabled);
-      ctx.toast(
-        enabled ? 'Overlay enabled' : 'Overlay paused',
-        isNative ? 'Floating Atomic Island preference synced.' : 'Saved for when you run the Android APK.',
-        'mind'
-      );
+      ctx.toast(enabled ? 'Overlay enabled' : 'Overlay paused', isNative ? 'Floating Atomic Island synced.' : 'Saved for Android APK.', 'mind');
     });
-    slot.querySelector('[data-req-perms]')?.addEventListener('click', () => {
-      if (!isNative) {
-        ctx.toast('Available inside APK', 'Install the Android 16 APK below to grant native permissions.', 'warm');
-        return;
-      }
-      bridge.requestAndroidPermissions();
+    slot.querySelector('#toggle-idle-pill')?.addEventListener('change', (e) => updateCalPreview({ idlePillEnabled: e.target.checked }));
+    slot.querySelector('#toggle-brainrot-nudge')?.addEventListener('change', (e) => updateCalPreview({ brainrotNudge: e.target.checked }));
+    slot.querySelector('#toggle-live-updates')?.addEventListener('change', (e) => updateCalPreview({ liveUpdateEnabled: e.target.checked }));
+
+    slot.querySelector('[data-align-guide]')?.addEventListener('click', () => {
+      if (guideTimer) window.clearTimeout(guideTimer);
+      previewEl?.classList.add('is-guiding');
+      bridge.showAlignmentGuide(5000);
+      bridge.triggerHaptic('light');
+      ctx.toast('Alignment guide active (5s)', isNative ? 'Check the crosshair around your camera punch-hole.' : 'Crosshair shown in live preview above.', 'mind');
+      guideTimer = window.setTimeout(() => {
+        previewEl?.classList.remove('is-guiding');
+      }, 5000);
     });
-    slot.querySelector('[data-open-usage]')?.addEventListener('click', () => {
-      if (!isNative) {
-        ctx.toast('Available inside APK', 'On web, visit the Detox tab for the manual screen-time guide.', 'warm');
-        return;
-      }
-      bridge.openUsageSettings();
-    });
-    slot.querySelector('[data-refresh-android]')?.addEventListener('click', () => {
+
+    slot.querySelector('[data-test-live-update]')?.addEventListener('click', () => {
+      const res = bridge.testLiveUpdate();
+      liveTestResult = res;
+      bridge.triggerHaptic('light');
       renderAndroidSection();
-      ctx.toast('Status refreshed', isNative ? `API ${androidInfo.apiLevel} · ${androidInfo.deviceModel || 'Device'}` : 'Running in web preview mode', 'mind');
+    });
+
+    slot.querySelector('[data-cal-reset]')?.addEventListener('click', () => {
+      if (island.setConfig) island.setConfig({ yOffsetDp: 0, cameraGapDp: 38, widthScale: 1.0 });
+      else store.updateIslandConfig({ yOffsetDp: 0, cameraGapDp: 38, widthScale: 1.0 });
+      renderAndroidSection();
+      ctx.toast('Calibration reset', 'Centered back to defaults.', 'mind');
+    });
+
+    // Wire gentle alarms
+    slot.querySelectorAll('[data-alarm-key]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const key = input.dataset.alarmKey;
+        if (store.updateAlarms) store.updateAlarms({ [key]: input.checked });
+        bridge.triggerHaptic('light');
+        ctx.toast(input.checked ? 'Reminder enabled' : 'Reminder paused', isNative ? 'Alarm schedule synced natively.' : 'Saved locally.', 'warm');
+      });
+    });
+
+    // Wire Sync Server controls
+    slot.querySelector('[data-sync-pair]')?.addEventListener('click', async () => {
+      const urlVal = slot.querySelector('#sync-url')?.value.trim() || defaultUrlHint;
+      const devVal = slot.querySelector('#sync-device')?.value.trim() || 'Stead Device';
+      const existingVal = slot.querySelector('#sync-existing-key')?.value.trim() || '';
+      syncStatus = 'syncing';
+      syncMessage = 'Pairing…';
+      renderAndroidSection();
+      const res = await store.pairSyncServer(urlVal, devVal, existingVal);
+      if (res.ok) {
+        syncStatus = 'connected';
+        lastPairCode = res.pairCode || '';
+        syncMessage = `Paired (${res.deviceCount} device${res.deviceCount === 1 ? '' : 's'})`;
+        bridge.triggerHaptic('success');
+        ctx.toast('Device paired', 'Ready to sync across devices.', 'detox');
+      } else {
+        syncStatus = 'error';
+        syncMessage = res.error || 'Could not pair';
+        ctx.toast('Pairing failed', syncMessage, 'warm');
+      }
+      renderAndroidSection();
+    });
+
+    slot.querySelector('[data-sync-now]')?.addEventListener('click', async () => {
+      if (!store.getState().profile.sync?.syncKey) {
+        ctx.toast('Pair first', 'Enter your sync server URL and tap Pair Device.', 'warm');
+        return;
+      }
+      syncStatus = 'syncing';
+      syncMessage = 'Syncing…';
+      renderAndroidSection();
+      const res = await store.syncNow('both');
+      if (res.ok) {
+        syncStatus = 'connected';
+        syncMessage = res.pulled && res.pushed ? 'Pulled & pushed' : res.pushed ? 'Uploaded' : 'Up to date';
+        bridge.triggerHaptic('success');
+        ctx.toast('Synced cleanly', syncMessage, 'detox');
+      } else {
+        syncStatus = 'error';
+        syncMessage = res.error || 'Sync failed';
+        ctx.toast('Sync failed', syncMessage, 'warm');
+      }
+      renderAndroidSection();
+    });
+
+    slot.querySelector('[data-sync-disconnect]')?.addEventListener('click', () => {
+      store.updateSyncConfig({ syncKey: '', lastSyncedAt: null });
+      syncStatus = 'offline';
+      syncMessage = 'Disconnected';
+      lastPairCode = '';
+      renderAndroidSection();
+      ctx.toast('Disconnected', 'Local device data stays intact.', 'warm');
+    });
+
+    // Wire Widget & Quick Launch preview
+    slot.querySelector('[data-refresh-widget]')?.addEventListener('click', () => {
+      bridge.refreshWidget();
+      ctx.toast('Widget refreshed', 'Latest Today numbers sent to your home screen.', 'mind');
+    });
+    slot.querySelectorAll('[data-wlaunch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = btn.dataset.wlaunch;
+        if (t === 'run') island.startActivity('run', { label: 'Easy Run', targetKm: profile.dailyGoals.runKm, mode: 'run' });
+        else if (t === 'study') {
+          const sk = store.getActiveSkills()[0];
+          island.startActivity('study', { label: sk ? sk.name : 'Deep Focus', skillId: sk?.id || null, targetSec: 25 * 60, phoneAway: true });
+        } else if (t === 'detox') island.startActivity('detox', { label: 'Phone-Free Shield', targetSec: 30 * 60 });
+        else if (t === 'sleep') island.startActivity('sleep', { label: 'Evening Wind-Down', targetSec: 45 * 60, mode: 'windDown' });
+        island.expand(t);
+      });
     });
   }
 
@@ -382,50 +779,53 @@ export function render(container, ctx) {
         </section>
       </div>
 
-      <!-- Atomic Island Appearance + Android 16 Native Controls -->
-      <div class="grid grid-2">
-        <section class="card stack" aria-labelledby="island-settings-title">
-          <h2 id="island-settings-title" style="font-size:var(--text-xl)">Atomic Island &amp; Appearance</h2>
+      <!-- Atomic Island Appearance -->
+      <section class="card stack" aria-labelledby="island-settings-title">
+        <h2 id="island-settings-title" style="font-size:var(--text-xl)">Atomic Island &amp; Appearance</h2>
 
-          <div class="field">
-            <span class="field-label">Circadian theme</span>
-            <div class="segmented" role="group" aria-label="Theme selection">
-              <button type="button" data-set-theme="auto" aria-pressed="${currentTheme === 'auto'}">Auto</button>
-              <button type="button" data-set-theme="day" aria-pressed="${currentTheme === 'day'}">Day Clarity</button>
-              <button type="button" data-set-theme="evening" aria-pressed="${currentTheme === 'evening'}">Evening Rest</button>
+        <div class="grid grid-2">
+          <div class="stack">
+            <div class="field">
+              <span class="field-label">Circadian theme</span>
+              <div class="segmented" role="group" aria-label="Theme selection">
+                <button type="button" data-set-theme="auto" aria-pressed="${currentTheme === 'auto'}">Auto</button>
+                <button type="button" data-set-theme="day" aria-pressed="${currentTheme === 'day'}">Day Clarity</button>
+                <button type="button" data-set-theme="evening" aria-pressed="${currentTheme === 'evening'}">Evening Rest</button>
+              </div>
+            </div>
+
+            <div class="stack-sm">
+              <span class="small" style="font-weight:600">Try Live Multi-Activity Morphing</span>
+              <div class="cluster">
+                <button type="button" class="btn btn-soft btn-sm" data-pillar="mind" data-demo-dual-study>Try Dual Island (Study + Detox)</button>
+                <button type="button" class="btn btn-soft btn-sm" data-pillar="move" data-demo-dual-run>Try Run + Sleep Reminder</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-demo-toast>Preview Cutoff Toast</button>
+              </div>
             </div>
           </div>
-
-          <label class="switch-row" data-pillar="mind">
-            <span class="switch-copy">
-              <span class="small" style="font-weight:600">Preview OriginOS 6 punch-hole frame</span>
-              <span class="xs muted">${isNative ? 'Hardware cutout insets applied automatically.' : 'Simulates the floating capsule wrapping around a phone camera dot.'}</span>
-            </span>
-            <input type="checkbox" class="switch" id="toggle-preview-cutout" ${profile.islandPreviewMode ? 'checked' : ''}>
-          </label>
-
-          <label class="switch-row" data-pillar="sleep">
-            <span class="switch-copy">
-              <span class="small" style="font-weight:600">Gentle audio chimes &amp; soundscapes</span>
-              <span class="xs muted">Procedural calm audio generated quietly on device.</span>
-            </span>
-            <input type="checkbox" class="switch" id="toggle-sound" ${profile.soundEnabled ? 'checked' : ''}>
-          </label>
-
-          <hr class="divider">
 
           <div class="stack-sm">
-            <span class="small" style="font-weight:600">Try Live Multi-Activity Morphing</span>
-            <div class="cluster">
-              <button type="button" class="btn btn-soft btn-sm" data-pillar="mind" data-demo-dual-study>Try Dual Island (Study + Detox)</button>
-              <button type="button" class="btn btn-soft btn-sm" data-pillar="move" data-demo-dual-run>Try Run + Sleep Reminder</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-demo-toast>Preview Cutoff Toast</button>
-            </div>
-          </div>
-        </section>
+            <label class="switch-row" data-pillar="mind">
+              <span class="switch-copy">
+                <span class="small" style="font-weight:600">Preview OriginOS 6 punch-hole frame</span>
+                <span class="xs muted">${isNative ? 'Hardware cutout insets applied automatically.' : 'Simulates the floating capsule wrapping around a phone camera dot.'}</span>
+              </span>
+              <input type="checkbox" class="switch" id="toggle-preview-cutout" ${profile.islandPreviewMode ? 'checked' : ''}>
+            </label>
 
-        <section class="card stack" data-android-slot aria-label="Android 16 native controls"></section>
-      </div>
+            <label class="switch-row" data-pillar="sleep">
+              <span class="switch-copy">
+                <span class="small" style="font-weight:600">Gentle audio chimes &amp; soundscapes</span>
+                <span class="xs muted">Procedural calm audio generated quietly on device.</span>
+              </span>
+              <input type="checkbox" class="switch" id="toggle-sound" ${profile.soundEnabled ? 'checked' : ''}>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- System Setup & Vivo OriginOS 6 Hub (Permission Health, Calibration, Alarms, Sync, Widget/Tile) -->
+      <div class="stack-lg" data-android-slot aria-label="System setup and Vivo OriginOS 6 hub"></div>
 
       <!-- Download Android 16 APK Banner -->
       <section class="apk-banner no-print" aria-labelledby="apk-title">
@@ -442,7 +842,7 @@ export function render(container, ctx) {
         </div>
         ${
           isNative
-            ? `<span class="native-status-pill" data-granted="true">Installed · v${esc(androidInfo.appVersion || '1.0.0')}</span>`
+            ? `<span class="native-status-pill" data-granted="true">Installed · v${esc(androidInfo.appVersion || '2.0.0')}</span>`
             : `<a class="btn btn-primary" data-pillar="mind" href="./download/Stead-Android16.apk" download="Stead-Android16.apk">Download Android 16 APK</a>`
         }
       </section>
@@ -609,7 +1009,11 @@ export function render(container, ctx) {
 
   paint();
 
-  unsubPerm = bridge.onPermissionState(() => renderAndroidSection());
+  unsubPerm = bridge.onPermissionState(() => {
+    const active = document.activeElement;
+    if (active && active.closest('[data-android-slot]') && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+    renderAndroidSection();
+  });
   unsubStore = store.subscribe((_s, reason) => {
     if (reason === 'session' || reason === 'today' || reason === 'checklist') {
       const pre = container.querySelector('[data-summary-pre]');
@@ -618,6 +1022,7 @@ export function render(container, ctx) {
   });
 
   return () => {
+    if (guideTimer) window.clearTimeout(guideTimer);
     if (unsubPerm) unsubPerm();
     if (unsubStore) unsubStore();
   };

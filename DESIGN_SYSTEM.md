@@ -309,3 +309,22 @@ Toast morph content inside `.island-capsule[data-state="toast"]`:
 - **Evening Reflection Stepper**: `.step-dots` > `.step-dot` (`.is-current`, `.is-done`)
 - **Weekly Summary Box**: `.summary-box`
 - **APK Download Banner**: `.apk-banner` > `.apk-icon` (`./assets/app-icon-192.png`) + copy + CTA button
+- **Form Label Group Helper**: `.field-label-text` (`display: inline-flex; align-items: center; gap: 6px;`) wraps icon + text inside `.field-label` so trailing values stay flush right
+
+### 6.7 Stead v2.0.0 Native, Detox & Sync Components (`views.css`)
+
+- **Today Android Setup Banner**: `.setup-banner` (`data-tone="warm|mind"`) > `.setup-banner-main` (`.icon-badge` + `.setup-banner-copy` > `.setup-banner-title`, `.setup-banner-sub`) + `.setup-banner-actions`.
+- **Permission Health Center (`rhythm.js`)**:
+  - `.perm-score-bar` > `.perm-score-head` (`.perm-score-value`, `.perm-score-meta`) + `.progress-track`
+  - `.perm-list` > `.perm-row[data-granted="true|false"]` > `.perm-row-info` (`.icon-badge` + `.perm-row-copy` > `.perm-row-title`, `.perm-row-desc`) + `.perm-row-actions` (`.native-status-pill` + `.btn`)
+- **Real Android Screen-Time & Brainrot App Bars (`detox.js`)**:
+  - `.usage-app-list` > `.usage-app-row[data-brainrot="true|false"]` > `.usage-app-icon` + `.usage-app-main` (`.usage-app-name-row` > `.usage-app-name`, optional `.usage-app-tag` + `.usage-bar` > `.usage-bar-fill`) + `.usage-app-mins` (optional `.usage-app-sub`)
+  - Productive/neutral apps fill with `--color-mind` (eucalyptus); distracting/brainrot apps fill with `--color-move` (terracotta) and `.color-caution-soft`/`--color-caution-ink` tag.
+- **Camera Punch-Hole Calibration Preview (`rhythm.js`)**:
+  - `.calibration-preview` (optional `.is-guiding` while 5s alignment guide is active) accepts live inline CSS variables: `--cal-y: <px>`, `--cal-gap: <px>`, `--cal-scale: <num>`.
+  - Children: `.calibration-status-row`, `.cal-guide-line`, `.cal-pill` (`.cal-wing` left + `.cal-camera-hole` centered + `.cal-wing` right with `.cal-wing-timer`), `.cal-caption`.
+- **Cross-Device Sync Status Card (`rhythm.js`)**:
+  - `.sync-status-card` > `.sync-status-head` (title + `.sync-pill[data-status="connected|syncing|offline|error"]` > `.sync-pill-dot`) + `.sync-meta` + `.field` inputs + actions row.
+- **Home Screen Widget & Quick Settings Tile Guide (`rhythm.js`)**:
+  - `.widget-guide-grid` > `.widget-guide-item` containing either `.widget-mockup` (`.widget-mockup-stats` > `.widget-mockup-val`/`.widget-mockup-lbl` + `.widget-mockup-actions` > `.widget-mockup-btn[data-pillar]`) or `.qs-tile-mockup` (`.qs-tile-copy` > `.qs-tile-title`, `.qs-tile-sub`).
+

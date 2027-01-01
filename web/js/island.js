@@ -214,6 +214,14 @@ function pushToNativeAndSubscribers() {
   });
 }
 
+let lastWidgetRefreshMs = 0;
+function triggerWidgetRefresh(force = false) {
+  const now = Date.now();
+  if (!force && now - lastWidgetRefreshMs < 4000) return;
+  lastWidgetRefreshMs = now;
+  bridge.refreshWidget();
+}
+
 function ensureTickLoop() {
   if (tickInterval) return;
   lastTickMs = Date.now();
@@ -890,13 +898,37 @@ export const island = {
       return false;
     });
 
-    // Apply initial cutout simulator preference
-    this.setPreviewMode(Boolean(store.getState().profile.islandPreviewMode), false);
+    // Inbound widget / Quick Settings tile / background service island launches
+    bridge.onIslandStateChange((evt) => {
+      if (!evt || typeof evt !== 'object') return;
+      if (evt.action === 'start' && ['run', 'study', 'sleep', 'detox'].includes(evt.type)) {
+        island.startActivity(evt.type, {
+          label: evt.label || undefined,
+          targetSec: Number(evt.targetSec) || undefined,
+          targetKm: Number(evt.targetKm) || undefined,
+          phoneAway: Boolean(evt.phoneAway),
+          reset: true,
+        });
+      } else if (evt.action === 'stop' && evt.type === 'all') {
+        island.stopAllActivities({ log: true });
+      } else if (evt.action === 'stop' && evt.type) {
+        island.stopActivity(evt.type, { log: true });
+      } else if (evt.action === 'pause' && evt.type) {
+        island.pauseActivity(evt.type);
+      } else if (evt.action === 'resume' && evt.type) {
+        island.resumeActivity(evt.type);
+      }
+    });
 
-    // Watch profile changes that affect native overlay / preview mode / theme
+    // Apply initial cutout simulator preference & push native island config
+    this.setPreviewMode(Boolean(store.getState().profile.islandPreviewMode), false);
+    bridge.setIslandConfig(this.getConfig());
+
+    // Watch profile changes that affect native overlay / preview mode / theme / calibration
     store.subscribe((_state, reason) => {
-      if (reason === 'profile' || reason === 'reset' || reason === 'import') {
+      if (reason === 'profile' || reason === 'reset' || reason === 'import' || reason === 'islandConfig') {
         this.setPreviewMode(Boolean(store.getState().profile.islandPreviewMode), false);
+        bridge.setIslandConfig(this.getConfig());
         updateLiveValues();
         pushToNativeAndSubscribers();
       }
@@ -973,6 +1005,7 @@ export const island = {
     ensureTickLoop();
     renderStructure(true);
     pushToNativeAndSubscribers();
+    triggerWidgetRefresh(true);
     return computeActivityView(base);
   },
 
@@ -1078,10 +1111,64 @@ export const island = {
 
     renderStructure(true);
     pushToNativeAndSubscribers();
+    triggerWidgetRefresh(true);
     if (log && !autoCompleted && act.elapsedSec >= 10) {
       this.pulseToast(`${snapshot.label} saved`, 'A quiet win added to today.', snapshot.pillar);
     }
     return snapshot;
+  },
+
+  stopAllActivities({ log = true } = {}) {
+    const keys = Array.from(activities.keys());
+    if (keys.length === 0) return [];
+    const activeSound = audio.getActiveSound();
+    stopBreathingLoop();
+    if (activeSound !== 'none') audio.stopSoundscape();
+
+    const stopped = [];
+    let loggedCount = 0;
+    keys.forEach((type) => {
+      const act = activities.get(type);
+      if (!act) return;
+      const snapshot = computeActivityView(act);
+      stopped.push(snapshot);
+      if (log && act.elapsedSec >= 10) {
+        const mergedMeta = {
+          ...(type === 'run' ? { distanceKm: snapshot.distanceKm, pace: snapshot.pace, steps: snapshot.steps, laps: snapshot.laps } : {}),
+          ...(type === 'study' ? { skillId: act.skillId, phoneAway: act.phoneAway, ambient: activeSound } : {}),
+          ...(type === 'detox' ? { urgesSurfed: snapshot.urgesSurfed } : {}),
+        };
+        store.logSession({
+          type,
+          label: act.label,
+          durationSec: Math.round(act.elapsedSec),
+          meta: mergedMeta,
+        });
+        loggedCount += 1;
+      }
+    });
+
+    activities.clear();
+    pendingFinishPrompt = null;
+    primaryType = null;
+    expanded = false;
+
+    if (loggedCount > 0) {
+      audio.playChime('complete');
+      bridge.triggerHaptic('success');
+    }
+
+    renderStructure(true);
+    pushToNativeAndSubscribers();
+    triggerWidgetRefresh(true);
+    if (loggedCount > 0) {
+      this.pulseToast(
+        loggedCount > 1 ? `${loggedCount} sessions saved` : `${stopped[0].label} saved`,
+        'Clean stop — ready whenever you are.',
+        stopped[0]?.pillar || 'mind',
+      );
+    }
+    return stopped;
   },
 
   expand(type) {
@@ -1116,6 +1203,24 @@ export const island = {
     if (persist) {
       store.updateProfile({ islandPreviewMode: flag });
     }
+  },
+
+  getConfig() {
+    const cfg = store.getState().profile.islandConfig || {};
+    return {
+      yOffsetDp: Number(cfg.yOffsetDp) || 0,
+      cameraGapDp: cfg.cameraGapDp !== undefined ? Number(cfg.cameraGapDp) : 38,
+      widthScale: Number(cfg.widthScale) || 1.0,
+      idlePillEnabled: cfg.idlePillEnabled !== false,
+      brainrotNudge: cfg.brainrotNudge !== false,
+      liveUpdateEnabled: cfg.liveUpdateEnabled !== false,
+    };
+  },
+
+  setConfig(patch = {}) {
+    const next = store.updateIslandConfig(patch);
+    bridge.setIslandConfig(next);
+    return next;
   },
 
   pulseToast(title, subtitle = '', colorKey = 'mind') {
