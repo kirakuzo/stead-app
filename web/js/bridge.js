@@ -32,7 +32,10 @@ function defaultWebInfo() {
     deviceManufacturer: '',
     deviceModel: '',
     isVivo: false,
-    appVersion: 'web-2.0.0',
+    originOsVersion: '',
+    islandMode: 'auto',
+    resolvedIslandMode: 'liveupdate',
+    appVersion: 'web-2.1.0',
     versionCode: 0,
     overlayGranted: false,
     notificationsGranted: false,
@@ -83,14 +86,18 @@ function normalizeAndroidInfo(raw) {
   const parsed = parseJsonSafe(raw);
   if (!parsed) return { ...defaultWebInfo(), isAndroid: isAndroid() };
   const mfg = String(parsed.deviceManufacturer || '');
+  const isVivo = Boolean(parsed.isVivo ?? /vivo|iqoo/i.test(mfg));
   return {
     isAndroid: true,
     apiLevel: Number(parsed.apiLevel) || 0,
     androidVersion: String(parsed.androidVersion || ''),
     deviceManufacturer: mfg,
     deviceModel: String(parsed.deviceModel || ''),
-    isVivo: Boolean(parsed.isVivo ?? /vivo|iqoo/i.test(mfg)),
-    appVersion: String(parsed.appVersion || '2.0.0'),
+    isVivo,
+    originOsVersion: String(parsed.originOsVersion || ''),
+    islandMode: String(parsed.islandMode || 'auto'),
+    resolvedIslandMode: String(parsed.resolvedIslandMode || (isVivo ? 'origin' : 'liveupdate')),
+    appVersion: String(parsed.appVersion || '2.1.0'),
     versionCode: Number(parsed.versionCode) || 0,
     overlayGranted: Boolean(parsed.overlayGranted),
     notificationsGranted: Boolean(parsed.notificationsGranted),
@@ -269,6 +276,19 @@ export const bridge = {
     }
   },
 
+  testOriginIsland() {
+    const native = getNativeBridge();
+    if (!native || typeof native.testOriginIsland !== 'function') {
+      return { ok: false, isVivo: false, sceneRegistered: false, message: 'Origin Island sync runs inside the Vivo Android 16 app.' };
+    }
+    try {
+      const parsed = parseJsonSafe(native.testOriginIsland());
+      return parsed || { ok: false, isVivo: false, sceneRegistered: false, message: 'No response from Origin Island sender.' };
+    } catch (err) {
+      return { ok: false, isVivo: false, sceneRegistered: false, message: String(err?.message || 'Origin Island test failed.') };
+    }
+  },
+
   syncAlarms(alarmsCfg) {
     const json = typeof alarmsCfg === 'string' ? alarmsCfg : JSON.stringify(alarmsCfg);
     return callVoid('syncAlarms', json);
@@ -335,6 +355,7 @@ export const bridge = {
   // All 8 permission & OS settings intents
   openOverlaySettings() { return callVoid('openOverlaySettings'); },
   openUsageSettings() { return callVoid('openUsageSettings'); },
+  openOriginIslandSettings() { return callVoid('openOriginIslandSettings'); },
   openLiveUpdateSettings() { return callVoid('openLiveUpdateSettings'); },
   openBatteryOptimizationSettings() { return callVoid('openBatteryOptimizationSettings'); },
   openAutostartSettings() { return callVoid('openAutostartSettings'); },
@@ -362,12 +383,12 @@ export const bridge = {
   getPermissionHealth(infoInput) {
     const info = infoInput || this.getAndroidInfo();
     const items = [
-      { key: 'overlay', label: 'Display over other apps', detail: 'Keeps the Atomic Island alive around your camera punch-hole', granted: Boolean(info.overlayGranted), critical: true, action: 'openOverlaySettings' },
-      { key: 'notifications', label: 'Notifications', detail: 'Shows live timers, gentle cutoff alerts, and session controls', granted: Boolean(info.notificationsGranted), critical: true, action: 'requestAndroidPermissions' },
-      { key: 'promoted', label: 'Android 16 Live Updates', detail: 'Promotes ongoing focus & run timers to status bar & lock screen', granted: Boolean(info.promotedNotificationsGranted), critical: true, action: 'openLiveUpdateSettings' },
+      { key: 'overlay', label: 'Display over other apps', detail: 'Optional custom camera cutout overlay (not needed for native Origin Island)', granted: Boolean(info.overlayGranted), critical: !info.isVivo, action: 'openOverlaySettings' },
+      { key: 'notifications', label: 'Notifications', detail: 'Required for Origin Island sync, Live Updates, timers, and reminders', granted: Boolean(info.notificationsGranted), critical: true, action: 'requestAndroidPermissions' },
+      { key: 'promoted', label: info.isVivo ? 'Origin Island / Live Updates' : 'Android 16 Live Updates', detail: info.isVivo ? 'Allows Stead to sync directly with Vivo Origin Island & status-bar capsule' : 'Promotes ongoing focus & run timers to status bar & lock screen', granted: Boolean(info.promotedNotificationsGranted), critical: true, action: info.isVivo ? 'openOriginIslandSettings' : 'openLiveUpdateSettings' },
       { key: 'usage', label: 'Usage Access (Screen Time)', detail: 'Reads real phone minutes & powers opt-in Brainrot nudges', granted: Boolean(info.usageStatsGranted), critical: false, action: 'openUsageSettings' },
       { key: 'activity', label: 'Physical Activity (Steps)', detail: 'Feeds real hardware step counts into Run sessions', granted: Boolean(info.activityRecognitionGranted), critical: false, action: 'requestAndroidPermissions' },
-      { key: 'battery', label: 'Unrestricted Battery', detail: 'Prevents Android from putting the Atomic Island timer to sleep', granted: Boolean(info.batteryOptimizationIgnored), critical: true, action: 'openBatteryOptimizationSettings' },
+      { key: 'battery', label: 'Unrestricted Battery', detail: 'Prevents Android from putting the live Island timer to sleep', granted: Boolean(info.batteryOptimizationIgnored), critical: true, action: 'openBatteryOptimizationSettings' },
       { key: 'alarm', label: 'Exact Alarms', detail: 'Fires Work Hard-Stop, Bedtime & Morning reminders on time', granted: Boolean(info.exactAlarmGranted), critical: false, action: 'openExactAlarmSettings' },
       { key: 'autostart', label: info.isVivo ? 'Vivo Autostart & Background' : 'Background App Info', detail: info.isVivo ? 'Allow Autostart & lock Stead in Recents on OriginOS 6' : 'Verify unrestricted background running in App Info', granted: Boolean(info.serviceRunning && info.batteryOptimizationIgnored), critical: false, action: 'openAutostartSettings' },
     ];

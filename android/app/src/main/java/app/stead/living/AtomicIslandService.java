@@ -88,11 +88,28 @@ public final class AtomicIslandService extends Service {
                 overlayView.tick();
             }
             if (!currentState.isEmpty() && config.liveUpdateEnabled) {
-                updateNotification();
+                if (useOriginIsland()) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (OriginIslandSender.shouldPostUpdate(currentState.getPrimary(), currentState.getSecondary(), now)) {
+                        updateNotification();
+                    }
+                } else {
+                    updateNotification();
+                }
             }
             handler.postDelayed(this, 1000L);
         }
     };
+
+    private boolean useOriginIsland() {
+        String mode = config.resolvedMode(PermissionsHelper.isVivo());
+        return "origin".equals(mode) || "both".equals(mode);
+    }
+
+    private boolean useOverlayWindow() {
+        String mode = config.resolvedMode(PermissionsHelper.isVivo());
+        return "overlay".equals(mode) || "both".equals(mode);
+    }
 
     private final Runnable nudgePollRunnable = new Runnable() {
         @Override
@@ -288,10 +305,21 @@ public final class AtomicIslandService extends Service {
         }
 
         if (CMD_CONFIG.equals(action)) {
+            boolean wasOrigin = useOriginIsland();
             String cfgJson = intent.getStringExtra(EXTRA_CONFIG);
             if (cfgJson != null && !cfgJson.isEmpty()) {
                 config = IslandState.IslandConfig.fromJson(cfgJson);
                 db.put(SteadDatabase.KEY_ISLAND_CONFIG, config.toJson());
+            }
+            boolean nowOrigin = useOriginIsland();
+            if (wasOrigin && !nowOrigin) {
+                OriginIslandSender.unmountAndCancel(this, NOTIFICATION_ID);
+                foregroundStarted = false;
+            } else if (!wasOrigin && nowOrigin) {
+                OriginIslandSender.resetThrottle();
+                foregroundStarted = false;
+            } else if (nowOrigin) {
+                OriginIslandSender.resetThrottle();
             }
             if (overlayView != null) {
                 overlayView.setConfig(config);
@@ -340,12 +368,11 @@ public final class AtomicIslandService extends Service {
     private boolean shouldStayAlive() {
         return !currentState.isEmpty()
                 || alignmentGuideActive
-                || (config.idlePillEnabled && overlayEnabled && PermissionsHelper.isOverlayGranted(this));
+                || (useOverlayWindow() && config.idlePillEnabled && overlayEnabled && PermissionsHelper.isOverlayGranted(this));
     }
 
     private boolean shouldPollBrainrot() {
         return config.brainrotNudge
-                && overlayEnabled
                 && currentState.hasDetoxProtectionActive()
                 && PermissionsHelper.isUsageStatsGranted(this);
     }
@@ -479,7 +506,15 @@ public final class AtomicIslandService extends Service {
         currentState = new IslandState(currentState.primary, currentState.theme, currentState.overlayEnabled, currentState.ambient, updated);
         SteadDatabase.getInstance(this).put(SteadDatabase.KEY_ISLAND_STATE, currentState.toJson());
         if (overlayView != null) overlayView.setState(currentState);
-        if (config.liveUpdateEnabled) updateNotification();
+        if (config.liveUpdateEnabled) {
+            if (useOriginIsland()) {
+                if (OriginIslandSender.shouldPostUpdate(currentState.getPrimary(), currentState.getSecondary(), now)) {
+                    updateNotification();
+                }
+            } else {
+                updateNotification();
+            }
+        }
     }
 
     private void cyclePrimary() {
@@ -489,7 +524,10 @@ public final class AtomicIslandService extends Service {
         currentState = new IslandState(sec.type, currentState.theme, currentState.overlayEnabled, currentState.ambient, currentState.activities);
         SteadDatabase.getInstance(this).put(SteadDatabase.KEY_ISLAND_STATE, currentState.toJson());
         if (overlayView != null) overlayView.setState(currentState);
-        if (config.liveUpdateEnabled) updateNotification();
+        if (config.liveUpdateEnabled) {
+            if (useOriginIsland()) OriginIslandSender.resetThrottle();
+            updateNotification();
+        }
     }
 
     public static void ensureChannelStatic(Context context) {
@@ -507,6 +545,7 @@ public final class AtomicIslandService extends Service {
         ch.enableVibration(false);
         ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(ch);
+        OriginIslandSender.ensureChannel(context);
     }
 
     private void promoteForeground() {
@@ -571,8 +610,11 @@ public final class AtomicIslandService extends Service {
             text = text + "  |  " + secondary.label + " " + secondary.shortChipText(now);
         }
 
-        // CRITICAL Android 16 Live Update compliance: NO setColorized(true), IMPORTANCE_DEFAULT muted channel
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
+        boolean originMode = useOriginIsland();
+        String activeChannel = originMode ? OriginIslandSender.CHANNEL_ID : CHANNEL_ID;
+
+        // CRITICAL: NO setColorized(true), IMPORTANCE_DEFAULT muted channel
+        Notification.Builder builder = new Notification.Builder(this, activeChannel)
                 .setSmallIcon(iconRes)
                 .setContentTitle(title)
                 .setContentText(text)
@@ -611,7 +653,12 @@ public final class AtomicIslandService extends Service {
         }
         builder.addAction(makeAction(primary.type, "finish", R.drawable.ic_act_stop, "Finish", 105));
 
-        if (Build.VERSION.SDK_INT >= 36 && config.liveUpdateEnabled) {
+        if (originMode) {
+            // Native Vivo OriginOS 6 Origin Island SuperX payload (shared icon, scene TRAIN)
+            OriginIslandSender.attachSuperXExtras(
+                    this, builder, primary, secondary, iconRes, config.originIslandTemplate, now
+            );
+        } else if (Build.VERSION.SDK_INT >= 36 && config.liveUpdateEnabled) {
             Api36LiveUpdateHelper.applyProgressStyle(this, builder, primary, secondary, progress, chip, iconRes, now);
         } else {
             builder.setProgress(1000, progress, false);
@@ -645,9 +692,11 @@ public final class AtomicIslandService extends Service {
     }
 
     private void syncOverlayVisibility() {
-        boolean shouldShow = overlayEnabled
+        boolean shouldShow = alignmentGuideActive
+                || (useOverlayWindow()
+                && overlayEnabled
                 && PermissionsHelper.isOverlayGranted(this)
-                && (!currentState.isEmpty() || config.idlePillEnabled || alignmentGuideActive);
+                && (!currentState.isEmpty() || config.idlePillEnabled));
 
         if (!shouldShow || windowManager == null) {
             removeOverlay();
@@ -793,6 +842,7 @@ public final class AtomicIslandService extends Service {
         handler.removeCallbacks(clearGuideRunnable);
         stepTracker.stop();
         removeOverlay();
+        OriginIslandSender.unmountAndCancel(this, NOTIFICATION_ID);
         if (foregroundStarted) {
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -851,6 +901,11 @@ public final class AtomicIslandService extends Service {
     private static final class Api30CutoutModeHelper {
         static void applyAlways(WindowManager.LayoutParams lp) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            // CRITICAL: Prevent Android 11-16 & OriginOS 6 from pushing TYPE_APPLICATION_OVERLAY
+            // below the status bar / native Origin Island!
+            lp.setFitInsetsTypes(0);
+            lp.setFitInsetsSides(0);
+            lp.setFitInsetsIgnoringVisibility(true);
         }
     }
 

@@ -78,6 +78,14 @@ public final class SteadJsBridge {
     }
 
     @JavascriptInterface
+    public void openOriginIslandSettings() {
+        try {
+            activity.runOnUiThread(() -> PermissionsHelper.openOriginIslandSettings(activity));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
     public void openBatteryOptimizationSettings() {
         try {
             activity.runOnUiThread(() -> PermissionsHelper.openBatteryOptimizationSettings(activity));
@@ -183,6 +191,15 @@ public final class SteadJsBridge {
     }
 
     @JavascriptInterface
+    public String testOriginIsland() {
+        try {
+            return OriginIslandSender.postTestOriginIsland(activity);
+        } catch (Throwable ignored) {
+            return "{\"ok\":false,\"isVivo\":false,\"message\":\"Origin Island test failed.\"}";
+        }
+    }
+
+    @JavascriptInterface
     public void syncAlarms(String alarmsJson) {
         try {
             AlarmScheduler.saveAndSchedule(activity, alarmsJson);
@@ -201,8 +218,8 @@ public final class SteadJsBridge {
     public static String buildAndroidInfoJson(Context context) {
         JSONObject obj = new JSONObject();
         try {
-            String versionName = "2.0.0";
-            long versionCode = 3L;
+            String versionName = "2.1.0";
+            long versionCode = 4L;
             try {
                 PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
                 if (pi != null) {
@@ -224,13 +241,20 @@ public final class SteadJsBridge {
             boolean stepsSupported = StepTracker.isSensorAvailable(context);
             boolean overlayEnabled = AtomicIslandService.isOverlayPrefEnabled(context) && overlayGranted;
             boolean sqliteReady = SteadDatabase.getInstance(context).isReady();
+            boolean isVivo = PermissionsHelper.isVivo();
+            IslandState.IslandConfig ic = IslandState.IslandConfig.fromJson(
+                    SteadDatabase.getInstance(context).get(SteadDatabase.KEY_ISLAND_CONFIG, "")
+            );
 
             IslandState.CutoutMetrics cm = IslandState.CutoutMetrics.fromJson(
                     SteadDatabase.getInstance(context).get(SteadDatabase.KEY_CUTOUT_METRICS, "")
             );
 
             obj.put("isAndroid", true);
-            obj.put("isVivo", PermissionsHelper.isVivo());
+            obj.put("isVivo", isVivo);
+            obj.put("originOsVersion", OriginIslandSender.getOriginOsVersion());
+            obj.put("islandMode", ic.islandMode);
+            obj.put("resolvedIslandMode", ic.resolvedMode(isVivo));
             obj.put("apiLevel", Build.VERSION.SDK_INT);
             obj.put("androidVersion", Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE);
             obj.put("deviceManufacturer", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);

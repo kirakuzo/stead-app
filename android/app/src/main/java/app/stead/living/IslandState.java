@@ -31,6 +31,8 @@ public final class IslandState {
         public final boolean idlePillEnabled;
         public final boolean brainrotNudge;
         public final boolean liveUpdateEnabled;
+        public final String islandMode;
+        public final String originIslandTemplate;
 
         public IslandConfig(
                 float yOffsetDp,
@@ -38,7 +40,9 @@ public final class IslandState {
                 float widthScale,
                 boolean idlePillEnabled,
                 boolean brainrotNudge,
-                boolean liveUpdateEnabled
+                boolean liveUpdateEnabled,
+                String islandMode,
+                String originIslandTemplate
         ) {
             this.yOffsetDp = clamp(yOffsetDp, -20f, 30f);
             this.cameraGapDp = clamp(cameraGapDp, 0f, 72f);
@@ -46,10 +50,37 @@ public final class IslandState {
             this.idlePillEnabled = idlePillEnabled;
             this.brainrotNudge = brainrotNudge;
             this.liveUpdateEnabled = liveUpdateEnabled;
+            this.islandMode = normalizeMode(islandMode);
+            this.originIslandTemplate = normalizeTemplate(originIslandTemplate);
+        }
+
+        public static String normalizeMode(String raw) {
+            if (raw == null) return "auto";
+            String m = raw.trim().toLowerCase(Locale.US);
+            if ("origin".equals(m) || "liveupdate".equals(m) || "overlay".equals(m) || "both".equals(m)) {
+                return m;
+            }
+            return "auto";
+        }
+
+        public static String normalizeTemplate(String raw) {
+            if (raw == null) return "auto";
+            String t = raw.trim().toLowerCase(Locale.US);
+            if ("progress".equals(t) || "rhythm".equals(t) || "capsule".equals(t) || "text_icon".equals(t)) {
+                return t;
+            }
+            return "auto";
+        }
+
+        public String resolvedMode(boolean isVivo) {
+            if ("auto".equals(islandMode)) {
+                return isVivo ? "origin" : "liveupdate";
+            }
+            return islandMode;
         }
 
         public static IslandConfig defaults() {
-            return new IslandConfig(0f, 38f, 1.0f, true, true, true);
+            return new IslandConfig(0f, 38f, 1.0f, true, true, true, "auto", "auto");
         }
 
         public static IslandConfig fromJson(String json) {
@@ -62,7 +93,9 @@ public final class IslandState {
                         (float) o.optDouble("widthScale", 1.0),
                         o.optBoolean("idlePillEnabled", true),
                         o.optBoolean("brainrotNudge", true),
-                        o.optBoolean("liveUpdateEnabled", true)
+                        o.optBoolean("liveUpdateEnabled", true),
+                        o.optString("islandMode", "auto"),
+                        o.optString("originIslandTemplate", "auto")
                 );
             } catch (Throwable ignored) {
                 return defaults();
@@ -78,6 +111,8 @@ public final class IslandState {
                 o.put("idlePillEnabled", idlePillEnabled);
                 o.put("brainrotNudge", brainrotNudge);
                 o.put("liveUpdateEnabled", liveUpdateEnabled);
+                o.put("islandMode", islandMode);
+                o.put("originIslandTemplate", originIslandTemplate);
             } catch (Throwable ignored) {
             }
             return o.toString();

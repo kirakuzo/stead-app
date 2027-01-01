@@ -112,6 +112,8 @@ function defaultIslandConfig() {
     idlePillEnabled: true,
     brainrotNudge: true,
     liveUpdateEnabled: true,
+    islandMode: 'auto',
+    originIslandTemplate: 'auto',
   };
 }
 
@@ -451,6 +453,12 @@ function sanitizeState(raw) {
       idlePillEnabled: p.islandConfig?.idlePillEnabled !== undefined ? Boolean(p.islandConfig.idlePillEnabled) : true,
       brainrotNudge: p.islandConfig?.brainrotNudge !== undefined ? Boolean(p.islandConfig.brainrotNudge) : true,
       liveUpdateEnabled: p.islandConfig?.liveUpdateEnabled !== undefined ? Boolean(p.islandConfig.liveUpdateEnabled) : true,
+      islandMode: ['auto', 'origin', 'liveupdate', 'overlay', 'both'].includes(p.islandConfig?.islandMode)
+        ? p.islandConfig.islandMode
+        : 'auto',
+      originIslandTemplate: ['auto', 'progress', 'rhythm', 'capsule', 'text_icon'].includes(p.islandConfig?.originIslandTemplate)
+        ? p.islandConfig.originIslandTemplate
+        : 'auto',
     },
     alarms: {
       workStopEnabled: p.alarms?.workStopEnabled !== undefined ? Boolean(p.alarms.workStopEnabled) : true,

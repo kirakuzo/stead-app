@@ -98,6 +98,7 @@ export function render(container, ctx) {
   let androidInfo = bridge.getAndroidInfo();
   let guideTimer = null;
   let liveTestResult = null;
+  let originTestResult = null;
   let syncStatus = (store.getState().profile.sync?.syncKey ? 'connected' : 'offline');
   let syncMessage = '';
   let lastPairCode = '';
@@ -220,7 +221,30 @@ export function render(container, ctx) {
       idlePillEnabled: true,
       brainrotNudge: true,
       liveUpdateEnabled: true,
+      islandMode: 'auto',
+      originIslandTemplate: 'auto',
     });
+    const islandMode = ic.islandMode || 'auto';
+    const originTpl = ic.originIslandTemplate || 'auto';
+    const resolvedMode = islandMode === 'auto' ? (androidInfo.isVivo ? 'origin' : 'liveupdate') : islandMode;
+    const showsOriginControls = resolvedMode === 'origin' || resolvedMode === 'both';
+    const showsOverlayControls = resolvedMode === 'overlay' || resolvedMode === 'both';
+    const modeLabelMap = {
+      auto: androidInfo.isVivo ? 'Auto (Origin Island)' : 'Auto (Live Update)',
+      origin: 'Origin Island Sync',
+      liveupdate: 'Android 16 Live Update',
+      overlay: 'Custom Overlay',
+      both: 'Origin + Overlay',
+    };
+    const modeHintMap = {
+      auto: androidInfo.isVivo
+        ? 'On Vivo/iQOO OriginOS 6, Auto syncs directly with your built-in Origin Island around the camera cutout with no duplicate floating window below it.'
+        : 'Uses Android 16 promoted Live Updates in your status bar without a floating duplicate window.',
+      origin: 'Drives Vivo OriginOS 6 built-in Origin Island directly around the front camera lens (SuperX scene TRAIN). Duplicate floating overlay is automatically hidden.',
+      liveupdate: 'Posts a promoted Android 16 Live Update progress capsule in the status bar and lock screen.',
+      overlay: 'Draws Stead’s own capsule directly over the camera cutout using zero status-bar insets (setFitInsetsTypes(0)). Adjust Y Offset if needed.',
+      both: 'Runs Vivo Origin Island sync and Stead’s custom punch-hole overlay together. Turn back to Origin Island Sync once you compare.',
+    };
     const alarms = profile.alarms || { workStopEnabled: true, bedtimeEnabled: true, morningEnabled: true };
     const syncCfg = profile.sync || { serverUrl: '', syncKey: '', deviceName: 'Stead Device', lastSyncedAt: null };
     const today = store.getTodayMetrics();
@@ -237,12 +261,12 @@ export function render(container, ctx) {
             <h2 id="perm-health-title" style="font-size:var(--text-xl)">System Setup &amp; Permission Health</h2>
             <p class="small muted">${
               isNative
-                ? `Keep your floating Atomic Island, Live Updates, alarms, and usage insights running reliably${androidInfo.isVivo ? ' on Vivo OriginOS 6' : ''}.`
+                ? `Keep your ${androidInfo.isVivo ? 'Origin Island sync, ' : ''}Live Updates, alarms, and usage insights running reliably${androidInfo.isVivo ? ` on Vivo${androidInfo.originOsVersion ? ` · OriginOS ${esc(androidInfo.originOsVersion)}` : ' OriginOS 6'}` : ''}.`
                 : 'Preview the 8-point Android 16 health checklist. All native toggles activate inside the installed APK.'
             }</p>
           </div>
           <div class="cluster">
-            ${androidInfo.isVivo ? '<span class="badge" data-pillar="warm">Vivo · OriginOS 6</span>' : ''}
+            ${androidInfo.isVivo ? `<span class="badge" data-pillar="warm">Vivo · OriginOS ${esc(androidInfo.originOsVersion || '6')}</span>` : ''}
             <span class="native-status-pill" data-granted="${isNative}">${isNative ? `Android ${esc(androidInfo.androidVersion || '16')} · API ${esc(androidInfo.apiLevel)}` : 'Web Preview'}</span>
           </div>
         </div>
@@ -287,7 +311,7 @@ export function render(container, ctx) {
 
         <div class="row-item" data-pillar="warm" style="flex-direction:column;align-items:flex-start;gap:4px">
           <span class="small" style="font-weight:700">Vivo T3 5G / OriginOS 6 Keep-Alive Steps</span>
-          <p class="xs muted">To stop OriginOS from closing the floating island when Stead is swiped away: (1) Enable <strong>Autostart</strong>, (2) set Battery to <strong>Unrestricted</strong>, and (3) swipe down on Stead in the <strong>Recents</strong> switcher to tap the Lock icon.</p>
+          <p class="xs muted">To stop OriginOS from closing Stead's live Island sync when swiped away: (1) Enable <strong>Autostart</strong>, (2) set Battery to <strong>Unrestricted</strong>, (3) enable <strong>Origin Island</strong> notifications for Stead, and (4) lock Stead in the <strong>Recents</strong> switcher.</p>
         </div>
 
         <div class="cluster">
@@ -296,15 +320,43 @@ export function render(container, ctx) {
         </div>
       </article>
 
-      <!-- 2. Camera Punch-Hole Island Calibration -->
+      <!-- 2. Origin Island & Punch-Hole Controls -->
       <article class="card stack" data-pillar="mind" aria-labelledby="cal-title">
         <div class="split-row">
           <div>
-            <h2 id="cal-title" style="font-size:var(--text-xl)">Camera Punch-Hole Island Calibration</h2>
-            <p class="small muted">Align the floating obsidian capsule right around your front-camera lens so the timer sits cleanly beside the hole.</p>
+            <h2 id="cal-title" style="font-size:var(--text-xl)">Origin Island &amp; Punch-Hole Controls</h2>
+            <p class="small muted">Sync Study, Run, Sleep, and Detox straight into Vivo's real Origin Island around the camera cutout — zero duplicate window sitting below it.</p>
           </div>
-          <span class="badge" data-pillar="mind">${androidInfo.hasDisplayCutout ? `Cutout ${Math.round(androidInfo.cutoutWidthPx)}×${Math.round(androidInfo.cutoutHeightPx)}px` : 'Center Punch-Hole'}</span>
+          <span class="badge" data-pillar="mind">${esc(modeLabelMap[islandMode] || modeLabelMap.auto)}</span>
         </div>
+
+        <div class="field">
+          <span class="field-label">Island Mode</span>
+          <div class="cluster" role="group" aria-label="Island display mode">
+            <button type="button" class="btn ${islandMode === 'auto' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-island-mode="auto" aria-pressed="${islandMode === 'auto'}">Auto</button>
+            <button type="button" class="btn ${islandMode === 'origin' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-island-mode="origin" aria-pressed="${islandMode === 'origin'}">Origin Island</button>
+            <button type="button" class="btn ${islandMode === 'liveupdate' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-island-mode="liveupdate" aria-pressed="${islandMode === 'liveupdate'}">Live Update</button>
+            <button type="button" class="btn ${islandMode === 'overlay' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-island-mode="overlay" aria-pressed="${islandMode === 'overlay'}">Custom Overlay</button>
+            <button type="button" class="btn ${islandMode === 'both' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-island-mode="both" aria-pressed="${islandMode === 'both'}">Both</button>
+          </div>
+          <p class="field-hint">${esc(modeHintMap[islandMode] || modeHintMap.auto)}</p>
+        </div>
+
+        ${
+          showsOriginControls
+            ? `<div class="field">
+                <span class="field-label">Origin Island Template</span>
+                <div class="cluster" role="group" aria-label="Origin Island wing template">
+                  <button type="button" class="btn ${originTpl === 'auto' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-origin-tpl="auto" aria-pressed="${originTpl === 'auto'}">Auto</button>
+                  <button type="button" class="btn ${originTpl === 'progress' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-origin-tpl="progress" aria-pressed="${originTpl === 'progress'}">Progress Ring</button>
+                  <button type="button" class="btn ${originTpl === 'rhythm' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-origin-tpl="rhythm" aria-pressed="${originTpl === 'rhythm'}">Rhythm Wave</button>
+                  <button type="button" class="btn ${originTpl === 'capsule' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-origin-tpl="capsule" aria-pressed="${originTpl === 'capsule'}">Capsule Pill</button>
+                  <button type="button" class="btn ${originTpl === 'text_icon' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pillar="mind" data-origin-tpl="text_icon" aria-pressed="${originTpl === 'text_icon'}">Text &amp; Icon</button>
+                </div>
+                <p class="field-hint">Controls the right-side wing style inside Vivo's native Origin Island.</p>
+              </div>`
+            : ''
+        }
 
         <div class="calibration-preview" data-cal-preview style="--cal-y:${Math.round(Number(ic.yOffsetDp) || 0)}px;--cal-gap:${Math.round(Number(ic.cameraGapDp) || 38)}px;--cal-scale:${Number(ic.widthScale) || 1}">
           <div class="calibration-status-row">
@@ -317,7 +369,7 @@ export function render(container, ctx) {
             <span class="cal-camera-hole"></span>
             <span class="cal-wing"><span class="cal-wing-timer">24:18</span></span>
           </div>
-          <div class="cal-caption">Live preview · Y ${Number(ic.yOffsetDp) || 0}dp · Gap ${Number(ic.cameraGapDp) || 38}dp · ${(Number(ic.widthScale) || 1).toFixed(2)}×</div>
+          <div class="cal-caption">${showsOriginControls && !showsOverlayControls ? 'Native Origin Island sync active · Custom overlay hidden' : `Overlay preview · Y ${Number(ic.yOffsetDp) || 0}dp · Gap ${Number(ic.cameraGapDp) || 38}dp · ${(Number(ic.widthScale) || 1).toFixed(2)}×`}</div>
         </div>
 
         <div class="grid grid-3">
@@ -347,15 +399,15 @@ export function render(container, ctx) {
         <div class="stack-sm">
           <label class="switch-row" data-pillar="mind">
             <span class="switch-copy">
-              <span class="small" style="font-weight:600">Enable floating overlay capsule</span>
-              <span class="xs muted">Draws the live capsule above other apps when permissions are granted.</span>
+              <span class="small" style="font-weight:600">Enable custom floating overlay capsule</span>
+              <span class="xs muted">${showsOverlayControls ? 'Active — draws Stead’s own capsule directly on the camera cutout.' : 'Paused automatically in Origin Island / Live Update modes so nothing floats below Origin Island.'}</span>
             </span>
             <input type="checkbox" class="switch" id="toggle-android-overlay" ${profile.androidOverlayEnabled ? 'checked' : ''}>
           </label>
           <label class="switch-row" data-pillar="mind">
             <span class="switch-copy">
-              <span class="small" style="font-weight:600">Idle Pill on Home Screen</span>
-              <span class="xs muted">Keeps a quiet home-screen pill with quick launchers even when no timer is active.</span>
+              <span class="small" style="font-weight:600">Idle Pill on Home Screen (Custom Overlay)</span>
+              <span class="xs muted">Keeps a quiet home-screen pill with quick launchers when Custom Overlay or Both is selected.</span>
             </span>
             <input type="checkbox" class="switch" id="toggle-idle-pill" ${ic.idlePillEnabled !== false ? 'checked' : ''}>
           </label>
@@ -368,18 +420,28 @@ export function render(container, ctx) {
           </label>
           <label class="switch-row" data-pillar="sleep">
             <span class="switch-copy">
-              <span class="small" style="font-weight:600">Android 16 Live Updates</span>
-              <span class="xs muted">Promotes ongoing Run, Study, Sleep, and Detox timers into the status bar chip &amp; lock screen.</span>
+              <span class="small" style="font-weight:600">Live Status &amp; Origin Island Sync</span>
+              <span class="xs muted">Publishes live Study, Run, Sleep, and Detox progress to Origin Island or Android 16 Live Updates.</span>
             </span>
             <input type="checkbox" class="switch" id="toggle-live-updates" ${ic.liveUpdateEnabled !== false ? 'checked' : ''}>
           </label>
         </div>
 
         <div class="cluster">
-          <button type="button" class="btn btn-primary btn-sm" data-align-guide>Align Guide (5s)</button>
+          <button type="button" class="btn btn-primary btn-sm" data-pillar="mind" data-test-origin-island>Test Origin Island (15s)</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-open-origin-settings ${isNative ? '' : 'aria-disabled="true"'}>Origin Island Settings</button>
           <button type="button" class="btn btn-secondary btn-sm" data-test-live-update>Test Live Update</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-align-guide>Align Guide (5s)</button>
           <button type="button" class="btn btn-ghost btn-sm" data-cal-reset>Reset Position</button>
         </div>
+        ${
+          originTestResult
+            ? `<div class="row-item" data-pillar="${originTestResult.ok ? 'detox' : 'warm'}">
+                <span class="small">${esc(originTestResult.message || 'Origin Island test posted.')}</span>
+                <span class="native-status-pill" data-granted="${Boolean(originTestResult.ok)}">${originTestResult.ok ? (originTestResult.isVivo ? 'Sent to Vivo' : 'Sent') : 'Check setup'}</span>
+              </div>`
+            : ''
+        }
         ${
           liveTestResult
             ? `<div class="row-item" data-pillar="${liveTestResult.promoted ? 'detox' : 'warm'}">
@@ -552,6 +614,43 @@ export function render(container, ctx) {
     slot.querySelector('#toggle-idle-pill')?.addEventListener('change', (e) => updateCalPreview({ idlePillEnabled: e.target.checked }));
     slot.querySelector('#toggle-brainrot-nudge')?.addEventListener('change', (e) => updateCalPreview({ brainrotNudge: e.target.checked }));
     slot.querySelector('#toggle-live-updates')?.addEventListener('change', (e) => updateCalPreview({ liveUpdateEnabled: e.target.checked }));
+
+    slot.querySelectorAll('[data-island-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.islandMode;
+        if (island.setConfig) island.setConfig({ islandMode: mode });
+        else store.updateIslandConfig({ islandMode: mode });
+        bridge.triggerHaptic('light');
+        renderAndroidSection();
+        ctx.toast('Island mode updated', mode === 'origin' ? 'Synced to Vivo Origin Island (duplicate overlay hidden).' : mode === 'auto' ? 'Auto selects Origin Island on Vivo/iQOO.' : `Switched to ${btn.textContent.trim()}.`, 'mind');
+      });
+    });
+
+    slot.querySelectorAll('[data-origin-tpl]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tpl = btn.dataset.originTpl;
+        if (island.setConfig) island.setConfig({ originIslandTemplate: tpl });
+        else store.updateIslandConfig({ originIslandTemplate: tpl });
+        bridge.triggerHaptic('light');
+        renderAndroidSection();
+        ctx.toast('Origin Island template set', `${btn.textContent.trim()} style will apply to live updates.`, 'mind');
+      });
+    });
+
+    slot.querySelector('[data-test-origin-island]')?.addEventListener('click', () => {
+      const res = bridge.testOriginIsland();
+      originTestResult = res;
+      bridge.triggerHaptic('light');
+      renderAndroidSection();
+    });
+
+    slot.querySelector('[data-open-origin-settings]')?.addEventListener('click', () => {
+      if (!isNative) {
+        ctx.toast('Available inside APK', 'Origin Island settings open inside the Vivo Android 16 app.', 'warm');
+        return;
+      }
+      bridge.openOriginIslandSettings();
+    });
 
     slot.querySelector('[data-align-guide]')?.addEventListener('click', () => {
       if (guideTimer) window.clearTimeout(guideTimer);
@@ -842,7 +941,7 @@ export function render(container, ctx) {
         </div>
         ${
           isNative
-            ? `<span class="native-status-pill" data-granted="true">Installed · v${esc(androidInfo.appVersion || '2.0.0')}</span>`
+            ? `<span class="native-status-pill" data-granted="true">Installed · v${esc(androidInfo.appVersion || '2.1.0')}</span>`
             : `<a class="btn btn-primary" data-pillar="mind" href="./download/Stead-Android16.apk" download="Stead-Android16.apk">Download Android 16 APK</a>`
         }
       </section>

@@ -134,6 +134,21 @@ public final class PermissionsHelper {
         openAppInfoSettings(context);
     }
 
+    public static void openOriginIslandSettings(Context context) {
+        String[][] vivoIslandTargets = new String[][]{
+                {"com.android.settings", "com.vivo.settings.notification.OriginIslandSettingsActivity"},
+                {"com.android.settings", "com.vivo.settings.AtomicIslandSettingsActivity"},
+                {"com.android.settings", "com.android.settings.Settings$NotificationAndStatusBarActivity"},
+                {"com.vivo.systemuiplugin", "com.vivo.systemuiplugin.island.IslandSettingsActivity"}
+        };
+        for (String[] target : vivoIslandTargets) {
+            Intent i = new Intent();
+            i.setComponent(new ComponentName(target[0], target[1]));
+            if (tryStart(context, i)) return;
+        }
+        openLiveUpdateSettings(context);
+    }
+
     public static void openBatteryOptimizationSettings(Context context) {
         Intent req = new Intent(
                 Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,

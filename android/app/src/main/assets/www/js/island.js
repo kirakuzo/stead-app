@@ -1214,6 +1214,8 @@ export const island = {
       idlePillEnabled: cfg.idlePillEnabled !== false,
       brainrotNudge: cfg.brainrotNudge !== false,
       liveUpdateEnabled: cfg.liveUpdateEnabled !== false,
+      islandMode: ['auto', 'origin', 'liveupdate', 'overlay', 'both'].includes(cfg.islandMode) ? cfg.islandMode : 'auto',
+      originIslandTemplate: ['auto', 'progress', 'rhythm', 'capsule', 'text_icon'].includes(cfg.originIslandTemplate) ? cfg.originIslandTemplate : 'auto',
     };
   },
 
